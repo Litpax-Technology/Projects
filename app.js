@@ -547,6 +547,7 @@ VIEWS.dashboard = async page => {
   if (location.hash.slice(1) !== 'dashboard' || !page.isConnected) return;   // user moved to another page
   if (hit && JSON.stringify(hit) === JSON.stringify(d)) return;             // nothing changed
   if (!window.Chart) await Promise.race([chartReady, wait(1500)]);
+  if (location.hash.slice(1) !== 'dashboard') return;                      // user moved away while the chart was loading
   renderDash(page, d, !!hit);
 };
 function renderDash(page, d, quiet) {
@@ -795,13 +796,13 @@ VIEWS.approvals = async page => {
   S.pending = r.rows.filter(x => x.canAct).length; buildNav();
   if (!r.rows.length) { page.innerHTML = emptyBox('Nothing is waiting for approval', 'New requests will appear here.', 'circle-check-big'); return; }
   page.innerHTML = r.rows.map((a, i) => `<div class="card ap-card fade-in">
-      <div class="ap-main"><b>${esc(a.title)}</b> <span class="badge info">${esc(a.type === 'Expense' ? (a.source === 'Wallet' ? 'PM Wallet · ' : '') + a.entityId : 'Budget')}</span>
+      <div class="ap-main"><b>${esc(a.title)}</b> <span class="badge info">${esc(a.type === 'Expense' ? (a.source === 'Wallet' ? 'PM Wallet · ' : '') + a.entityId : (a.type === 'FundRequest' ? 'Fund Request · ' + a.entityId : 'Budget'))}</span>
         <div>${esc(a.detail)}</div>
         <div class="muted">${esc(fmtDate(a.date))}${a.party ? ' · ' + esc(a.party) : ''}${a.invoiceNo ? ' · Invoice ' + esc(a.invoiceNo) : ''} · Requested by ${esc(a.requestedBy)}</div>
-        ${a.type !== 'Expense' ? `<div class="muted">Budget: ${money(a.oldAmount)} → ${money(a.newAmount)}</div>` : ''}
+        ${a.type === 'BudgetRevision' ? `<div class="muted">Budget: ${money(a.oldAmount)} → ${money(a.newAmount)}</div>` : ''}
         ${a.type === 'Expense' ? billChips(a.billLinks || (a.billLink ? [a.billLink] : [])) : ''}</div>
       <div class="num"><div class="ap-amt">${money(a.amount)}</div>
-        ${a.canAct ? `<div class="ap-acts"><button class="btn btn-danger" type="button" data-rej="${i}">Reject</button>${a.source === 'Wallet' ? `<button class="btn btn-ghost" type="button" data-part="${i}">Partial</button>` : ''}<button class="btn btn-primary" type="button" data-app="${i}">Approve</button></div>` : `<span class="muted">${a.mine ? 'Waiting for approver' : 'Above your approval limit'}</span>`}</div>
+        ${a.canAct ? `<div class="ap-acts"><button class="btn btn-danger" type="button" data-rej="${i}">Reject</button>${a.source === 'Wallet' || a.source === 'FundRequest' ? `<button class="btn btn-ghost" type="button" data-part="${i}">Partial</button>` : ''}<button class="btn btn-primary" type="button" data-app="${i}">Approve</button></div>` : `<span class="muted">${a.mine ? 'Waiting for approver' : 'Above your approval limit'}</span>`}</div>
     </div>`).join('');
   const act = async (a, decision, btn) => {
     let remarks = '';
@@ -810,17 +811,25 @@ VIEWS.approvals = async page => {
     try { await api('actApproval', { id: a.id, decision: decision, remarks: remarks }); toast(decision === 'approve' ? 'Approved' : 'Rejected'); VIEWS.approvals(page); }
     catch (e) { toast(e.message, false); busy(btn, false); }
   };
-  $$('[data-app]', page).forEach(b => { b.onclick = () => act(r.rows[+b.dataset.app], 'approve', b); });
+  $$('[data-app]', page).forEach(b => { b.onclick = () => { const a = r.rows[+b.dataset.app]; if (a.type === 'FundRequest') decide(a, 'approve'); else act(a, 'approve', b); }; });
   $$('[data-rej]', page).forEach(b => { b.onclick = () => act(r.rows[+b.dataset.rej], 'reject', b); });
-  $$('[data-part]', page).forEach(b => { b.onclick = () => { const a = r.rows[+b.dataset.part]; formModal({
-    title: 'Partial Approve — ' + a.entityId, cls: 'narrow',
-    fields: [{ name: 'claim', type: 'info', compute: () => 'Claimed: ' + money(a.amount) },
-      { name: 'approvedAmount', label: 'Approved Amount', type: 'number', required: true, positive: true, wide: true },
-      { name: 'remarks', label: 'Reason', type: 'textarea', required: true }],
-    buttons: [{ label: 'Partial Approve', primary: true }],
-    validate: v => v.approvedAmount >= Number(a.amount) ? 'Approved amount must be less than ' + money(a.amount) : null,
-    onSubmit: async v => { await api('actApproval', { id: a.id, decision: 'partial', approvedAmount: v.approvedAmount, remarks: v.remarks }); toast('Partially approved'); VIEWS.approvals(page); }
-  }); }; });
+  function decide(a, decision) {
+    const fund = a.type === 'FundRequest', part = decision === 'partial';
+    formModal({
+      title: (part ? 'Partial Approve — ' : 'Approve — ') + a.entityId, cls: 'narrow',
+      fields: [{ name: 'claim', type: 'info', compute: () => (fund ? 'Requested: ' : 'Claimed: ') + money(a.amount) }]
+        .concat(part ? [{ name: 'approvedAmount', label: fund ? 'Kitna dena hai' : 'Approved Amount', type: 'number', required: true, positive: true, wide: true }] : [])
+        .concat(fund ? [{ name: 'mode', label: 'Payment Mode', type: 'select', required: true, options: cfgVals('PaymentMode'), wide: true }] : [])
+        .concat([{ name: 'remarks', label: part ? 'Reason' : 'Remarks', type: 'textarea', required: part }]),
+      buttons: [{ label: part ? 'Partial Approve' : 'Approve', primary: true }],
+      validate: v => part && v.approvedAmount >= Number(a.amount) ? 'Amount must be less than ' + money(a.amount) : null,
+      onSubmit: async v => {
+        await api('actApproval', { id: a.id, decision: decision, approvedAmount: v.approvedAmount, mode: v.mode, remarks: v.remarks });
+        toast(part ? 'Partially approved' : 'Approved'); VIEWS.approvals(page);
+      }
+    });
+  }
+  $$('[data-part]', page).forEach(b => { b.onclick = () => decide(r.rows[+b.dataset.part], 'partial'); });
 };
 
 /* ---------------- PM Wallet: owner gives fund → PM spends → owner approves ---------------- */
@@ -844,6 +853,17 @@ function walletExpenseForm(row, done) {
       await api('saveWalletExpense', { record: Object.assign({ ExpenseID: row ? row.id : '' }, v), requestKey: rk });
       toast(row ? 'Kharcha updated' : 'Kharcha submitted for approval'); done();
     }
+  });
+}
+function fundRequestForm(done) {
+  formModal({
+    title: 'Fund maango', values: {}, draftKey: 'fundRequest', cls: 'narrow',
+    fields: [
+      { name: 'Amount', label: 'Kitna chahiye', type: 'number', required: true, positive: true, wide: true },
+      { name: 'Purpose', label: 'Kis kaam ke liye', type: 'textarea', required: true }
+    ],
+    buttons: [{ label: 'Request bhejo', primary: true }],
+    onSubmit: async (v, btn, rk) => { await api('requestFund', { record: v, requestKey: rk }); toast('Request dono owners ko bhej di'); done(); }
   });
 }
 function fundForm(userId, done) {
@@ -878,8 +898,9 @@ VIEWS.wallet = async page => {
       ${owner && S.walletUsers.length > 1 ? `<select class="input sm" id="wPick">${optHtml(S.walletUsers.map(u => ({ v: u.id, l: u.name })), w.userId, 'Select PM')}</select>` : `<b>${esc(owner ? 'Wallet — ' + w.userName : 'Mera Wallet')}</b>`}
       <span class="spacer"></span>
       ${owner ? `<button class="btn btn-primary" id="wFund" type="button">${ic('banknote')}Fund do</button>` : ''}
-      ${spender ? `<button class="btn btn-primary" id="wAdd" type="button">${ic('plus')}Kharcha</button>` : ''}
+      ${spender ? `<button class="btn btn-ghost" id="wReq" type="button">${ic('hand-coins')}Fund maango</button><button class="btn btn-primary" id="wAdd" type="button">${ic('plus')}Kharcha</button>` : ''}
     </div>
+    ${s.requestPending ? `<div class="banner">${ic('clock')}${money(s.requestPending)} ki fund request owners ke paas pending hai.</div>` : ''}
     <div class="kpis">
       ${kpi('hand-coins', 'Mila', s.received, s.byOwner.map(o => o.name + ': ' + money(o.amount)).join(' · ') || 'Abhi koi fund nahi')}
       ${kpi('receipt', 'Kharch', s.spent, s.count + ' entries')}
@@ -889,7 +910,7 @@ VIEWS.wallet = async page => {
       ${kpi('alert', 'Not approved', s.notApproved, 'Rejected + partial mein kata', s.notApproved > 0 ? 'neg' : '')}
     </div>
     <div class="card"><div class="card-head"><h3>Kharche</h3></div><div id="wExp"></div></div>
-    <div class="card"><div class="card-head"><h3>Fund mila</h3></div><div id="wFunds"></div></div>`;
+    <div class="card"><div class="card-head"><h3>Fund requests &amp; mila</h3></div><div id="wFunds"></div></div>`;
   const wire = (host, rows, acts) => { host.onclick = e => { const a = e.target.closest('[data-i]'); if (a && acts) acts(rows[+a.dataset.i])[+a.dataset.j].fn(rows[+a.dataset.i]); }; };
   const expActs = spender ? r => (r.canEdit ? [{ label: 'Edit', fn: x => walletExpenseForm(x, reload) }] : []) : null;
   const expHost = $('#wExp', page);
@@ -903,16 +924,22 @@ VIEWS.wallet = async page => {
     { k: 'bills', label: 'Bills', html: v => billChips(v) }
   ], w.expenses, expActs) : '<p class="muted">Abhi koi kharcha nahi.</p>';
   wire(expHost, w.expenses, expActs);
-  const fundActs = S.me.isSystem ? r => [{ label: 'Delete', danger: true, fn: x => removeRow('deleteFund', { id: x.id }, 'Delete fund entry ' + x.id + ' of ' + money(x.amount) + '?', reload) }] : null;
+  const fundActs = (S.me.isSystem || spender) ? r => [].concat(
+    r.canCancel ? [{ label: 'Cancel', danger: true, fn: x => removeRow('deleteFund', { id: x.id }, 'Cancel fund request ' + x.id + ' of ' + money(x.requested) + '?', reload) }] : [],
+    S.me.isSystem ? [{ label: 'Delete', danger: true, fn: x => removeRow('deleteFund', { id: x.id }, 'Delete fund entry ' + x.id + '?', reload) }] : []) : null;
   const fundHost = $('#wFunds', page);
   fundHost.innerHTML = w.funds.length ? tableHtml([
-    { k: 'date', label: 'Date', fmt: fmtDate }, { k: 'givenBy', label: 'Kis owner ne diya' }, { k: 'mode', label: 'Mode' },
-    { k: 'amount', label: 'Amount', num: true, html: v => money(v) }, { k: 'remarks', label: 'Remarks', wrap: true }
+    { k: 'id', label: 'Fund', html: (v, r) => `<b>${esc(v)}</b><small class="sub">${esc(fmtDate(r.date))}</small>` },
+    { k: 'purpose', label: 'Kis liye', wrap: true },
+    { k: 'requested', label: 'Maanga', num: true, html: v => (v === '' ? '—' : money(v)) },
+    { k: 'amount', label: 'Mila', num: true, html: (v, r) => (r.status === 'Pending' || r.status === 'Rejected' ? '—' : money(v)) },
+    { k: 'status', label: 'Status', html: (v, r) => badge(v) + (r.givenBy ? `<small class="sub">${v === 'Rejected' ? 'by ' : 'Diya: '}${esc(r.givenBy)}${r.mode ? ' · ' + esc(r.mode) : ''}</small>` : '') + (r.note ? `<small class="sub">${esc(r.note)}</small>` : '') }
   ], w.funds, fundActs) : '<p class="muted">Abhi koi fund nahi mila.</p>';
   wire(fundHost, w.funds, fundActs);
   const pick = $('#wPick', page); if (pick) pick.onchange = () => { walletPick = pick.value; reload(); };
   const fb = $('#wFund', page); if (fb) fb.onclick = () => fundForm(w.userId, reload);
   const ab = $('#wAdd', page); if (ab) ab.onclick = () => walletExpenseForm(null, reload);
+  const rb = $('#wReq', page); if (rb) rb.onclick = () => (s.requestPending ? toast('Pehli request abhi pending hai — pehle use approve ya cancel hone do', false) : fundRequestForm(reload));
 };
 
 /* ---------------- Parties ---------------- */
@@ -1151,7 +1178,7 @@ VIEWS.admin = page => {
       const pretty = s => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch (e) { return s || '—'; } };
       listView(host, {
         entity: 'audit', dates: true, canExport: can('audit', 'export'),
-        filters: [{ k: 'Action', label: 'Action', options: ['Create', 'Edit', 'Delete', 'Approve', 'Partial Approve', 'Reject', 'Reopen', 'Login'] }],
+        filters: [{ k: 'Action', label: 'Action', options: ['Create', 'Edit', 'Delete', 'Approve', 'Partial Approve', 'Reject', 'Reopen', 'Cancel', 'Login'] }],
         cols: [{ k: 'Timestamp', label: 'When', fmt: v => fmtDate(v) + String(v).slice(16) }, { k: 'UserName', label: 'User' }, { k: 'Role', label: 'Role' }, { k: 'Action', label: 'Action' }, { k: 'Entity', label: 'Record Type' }, { k: 'EntityID', label: 'Record ID' }],
         actions: r => (r.OldValue || r.NewValue) ? [{ label: 'Details', fn: x => modal('Change Details — ' + x.EntityID, `<b>Before</b><pre class="json">${esc(pretty(x.OldValue))}</pre><b>After</b><pre class="json">${esc(pretty(x.NewValue))}</pre>`) }] : []
       });
