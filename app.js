@@ -506,7 +506,7 @@ function listView(host, o) {
 function tabs(host, items) {
   host.innerHTML = `<div class="tabs">${items.map((t, i) => `<button class="tab" type="button" data-t="${i}">${esc(t.label)}</button>`).join('')}</div><div class="tab-body fade-in"></div>`;
   const body = $('.tab-body', host);
-  const open = i => { $$('.tab', host).forEach((b, j) => b.classList.toggle('active', i === j)); body.innerHTML = ''; items[i].render(body); };
+  const open = i => { $$('.tab', host).forEach((b, j) => b.classList.toggle('active', i === j)); body.innerHTML = ''; body.dataset.open = uid(); items[i].render(body); };
   $$('.tab', host).forEach((b, i) => { b.onclick = () => open(i); });
   if (items.length) open(0);
 }
@@ -678,8 +678,10 @@ VIEWS.budget = page => {
   tabs(page, [
     { label: 'Summary', render: async host => {
       host.innerHTML = skeleton(4);
+      const mine = host.dataset.open;
       try {
         const r = await api('report', { type: 'budget' });
+        if (host.dataset.open !== mine) return;               // user switched to another tab while loading
         const sum = k => r.rows.reduce((a, x) => a + Number(x[k] || 0), 0);
         const cols = [{ k: 'Category', label: 'Category' }, mcol('BOQ', 'BOQ Amount'), mcol('Revisions', 'Revisions'), mcol('Budget', 'Budget'), mcol('Actual', 'Actual'), mcol('Balance', 'Balance'), { k: 'UsedPct', label: 'Used', num: true, fmt: v => v + '%' }];
         simpleTable(host, r.rows, cols, `<tfoot><tr><td>Total (contingency ${money(r.contingency)} extra)</td><td class="num">${money(sum('BOQ'))}</td><td class="num">${money(sum('Revisions'))}</td><td class="num">${money(sum('Budget'))}</td><td class="num">${money(sum('Actual'))}</td><td class="num">${money(sum('Balance'))}</td><td></td></tr></tfoot>`);
@@ -1114,7 +1116,9 @@ VIEWS.admin = page => {
   if (can('admin', 'view')) {
     items.push({ label: 'Users', render: async host => {
       host.innerHTML = skeleton(3);
-      try { await loadRoles(); } catch (e) { host.innerHTML = errorBox(e.message); return; }
+      const mine = host.dataset.open;
+      try { await loadRoles(); } catch (e) { if (host.dataset.open === mine) host.innerHTML = errorBox(e.message); return; }
+      if (host.dataset.open !== mine) return;                 // user switched to another tab while loading
       const roleName = id => { const r = roleCache.find(x => x.RoleID === id); return r ? r.RoleName : id; };
       const form = row => formModal({
         title: row ? 'Edit User' : 'Add User', values: row ? Object.assign({}, row, { Active: isOn(row.Active) }) : { Active: true }, editing: !!row,
