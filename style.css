@@ -543,3 +543,16 @@ body { background: radial-gradient(1200px 500px at 70% -10%, rgba(124,108,255,.0
 .bill-chip { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 20px; font-size: 12px; font-weight: 600; background: var(--accent-soft); color: var(--accent-dark); text-decoration: none; white-space: nowrap; }
 .bill-chip:hover { background: var(--accent-line); }
 .ap-acts { flex-wrap: wrap; }
+
+/* Machines */
+.mc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.mc-grid .card { margin: 0; }
+.mc-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 10px; margin: 14px 0; }
+.mc-stats span { display: block; color: var(--muted); font-size: 12px; }
+.mc-stats b { font-size: 16px; font-variant-numeric: tabular-nums; }
+.mc-stats b.neg { color: var(--bad); }
+.mc-flag { display: flex; gap: 6px; align-items: center; color: var(--bad); font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.mc-flag .ic { width: 16px; height: 16px; }
+.mc-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.tbl small.flag-txt { color: var(--bad); }
+.tbl td.wrap:has(.flag-txt) { min-width: 220px; }
