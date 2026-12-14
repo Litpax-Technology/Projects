@@ -4,7 +4,7 @@
    - Fonts & chart library (fixed versions): served from cache after the first visit.
    - API calls (Google Apps Script) are NEVER cached. */
 const CACHE = 'site-erp-shell-v3';
-const STATIC = 'site-erp-static-v1';
+const STATIC = 'site-erp-static-v4';
 const SHELL = ['./', './index.html', './style.css', './app.js', './config.js', './manifest.json', './icon.svg'];
 const STATIC_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com', 'cdn.jsdelivr.net'];
 
