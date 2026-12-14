@@ -836,21 +836,24 @@ VIEWS.approvals = async page => {
 
 /* ---------------- PM Wallet: owner gives fund → PM spends → owner approves ---------------- */
 let walletPick = '';
+const walletItems = cat => (S.cfg.SubCategory || []).filter(s => !s.parent || s.parent === cat).map(s => s.value);
 function walletExpenseForm(row, done) {
   formModal({
     title: row ? 'Edit Kharcha ' + row.id : 'New Kharcha',
-    values: row ? { ExpenseDate: row.date, Amount: row.total, Category: row.category, PaidTo: row.paidTo, Description: row.description, BillLinks: row.bills } : { ExpenseDate: today() },
+    values: row ? { ExpenseDate: row.date, Amount: row.total, Category: row.category, SubCategory: row.subCategory, LocationID: row.locationId, PaidTo: row.paidTo, Description: row.description, BillLinks: row.bills } : { ExpenseDate: today() },
     editing: !!row, draftKey: 'walletExpense',
     fields: [
       { name: 'ExpenseDate', label: 'Date', type: 'date', required: true, maxToday: true },
       { name: 'Amount', label: 'Amount', type: 'number', required: true, positive: true },
       { name: 'Category', label: 'Category', type: 'select', options: cfgVals('BudgetCategory'), required: true },
+      { name: 'SubCategory', label: 'Item (Cement, Steel…)', type: 'select', dependsOn: 'Category', optionsFn: v => walletItems(v.Category), placeholder: 'Select item' },
+      { name: 'LocationID', label: 'Location', type: 'select', options: S.locations.map(l => ({ v: l.LocationID, l: l.DisplayName })), required: S.locations.length > 0 },
       { name: 'PaidTo', label: 'Paid To (kisko diya)', required: true, max: 120 },
       { name: 'Description', label: 'Description', type: 'textarea', required: true },
       { name: 'BillLinks', label: 'Bill photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true, hint: 'Camera se photo lo ya gallery se chuno — ek saath 5 tak.' }
     ],
     buttons: [{ label: row ? 'Save & Resend' : 'Submit', primary: true }],
-    validate: v => v.ExpenseDate > today() ? 'Date cannot be in the future' : null,
+    validate: v => v.ExpenseDate > today() ? 'Date cannot be in the future' : (walletItems(v.Category).length && !v.SubCategory ? 'Item is required' : null),
     onSubmit: async (v, btn, rk) => {
       await api('saveWalletExpense', { record: Object.assign({ ExpenseID: row ? row.id : '' }, v), requestKey: rk });
       toast(row ? 'Kharcha updated' : 'Kharcha submitted for approval'); done();
@@ -918,7 +921,7 @@ VIEWS.wallet = async page => {
   const expHost = $('#wExp', page);
   expHost.innerHTML = w.expenses.length ? tableHtml([
     { k: 'id', label: 'Kharcha', html: (v, r) => `<b>${esc(v)}</b><small class="sub">${esc(fmtDate(r.date))}</small>` },
-    { k: 'category', label: 'Category / Paid to', html: (v, r) => esc(v) + `<small class="sub">${esc(r.paidTo)}</small>` },
+    { k: 'category', label: 'Item / Paid to', html: (v, r) => esc(v) + (r.subCategory ? ' · ' + esc(r.subCategory) : '') + `<small class="sub">${esc(r.paidTo)}${r.locationId ? ' · ' + esc(locName(r.locationId)) : ''}</small>` },
     { k: 'description', label: 'Description', wrap: true },
     { k: 'total', label: 'Amount', num: true, html: v => money(v) },
     { k: 'approved', label: 'Approved', num: true, html: v => (v === '' ? '—' : money(v)) },
@@ -1023,10 +1026,12 @@ VIEWS.payments = page => {
 
 /* ---------------- Reports ---------------- */
 VIEWS.reports = page => {
-  const types = [{ v: 'budget', l: 'Budget vs Actual' }, { v: 'packages', l: 'Work Package Cost' }, { v: 'outstanding', l: 'Party Outstanding & Ageing' }, { v: 'cashbook', l: 'Cash / Bank Book' }, { v: 'missingBills', l: 'Expenses Without Bill' }];
+  const types = [{ v: 'items', l: 'Material-wise (Item)' }, { v: 'locations', l: 'Location-wise' }, { v: 'locationItems', l: 'Location × Material' }, { v: 'budget', l: 'Budget vs Actual' }, { v: 'packages', l: 'Work Package Cost' }, { v: 'outstanding', l: 'Party Outstanding & Ageing' }, { v: 'cashbook', l: 'Cash / Bank Book' }, { v: 'missingBills', l: 'Expenses Without Bill' }];
   page.innerHTML = `<div class="toolbar">
       <select class="input sm" id="rType">${types.map(t => `<option value="${t.v}">${esc(t.l)}</option>`).join('')}</select>
       <select class="input sm hidden" id="rAcc">${cfgVals('Account').map(a => `<option>${esc(a)}</option>`).join('')}</select>
+      <select class="input sm hidden" id="rLoc"><option value="">Location: All</option>${S.locations.map(l => `<option value="${esc(l.LocationID)}">${esc(l.DisplayName)}</option>`).join('')}</select>
+      <select class="input sm hidden" id="rCat"><option value="">Category: All</option>${cfgVals('BudgetCategory').map(c => `<option>${esc(c)}</option>`).join('')}</select>
       <input class="input sm hidden" type="date" id="rFrom" title="From date"><input class="input sm hidden" type="date" id="rTo" title="To date">
       <span class="spacer"></span>
       ${can('reports', 'export') ? `<button class="btn btn-ghost" type="button" id="rCsv">${ic('download')}Export CSV</button><button class="btn btn-ghost" type="button" id="rPrint">${ic('printer')}Print</button>` : ''}
@@ -1035,22 +1040,24 @@ VIEWS.reports = page => {
   let last = { rows: [], keys: [] };
   const label = k => k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, '–').replace(' Pct', ' %');
   const run = async () => {
-    const type = $('#rType', page).value, cash = type === 'cashbook';
-    ['rAcc', 'rFrom', 'rTo'].forEach(id => $('#' + id, page).classList.toggle('hidden', !cash));
+    const type = $('#rType', page).value, cash = type === 'cashbook', det = ['items', 'locations', 'locationItems'].indexOf(type) > -1;
+    $('#rAcc', page).classList.toggle('hidden', !cash);
+    ['rFrom', 'rTo'].forEach(id => $('#' + id, page).classList.toggle('hidden', !(cash || det)));
+    ['rLoc', 'rCat'].forEach(id => $('#' + id, page).classList.toggle('hidden', !det));
     body.innerHTML = skeleton(5);
     try {
-      const r = await api('report', { type: type, account: $('#rAcc', page).value, from: $('#rFrom', page).value, to: $('#rTo', page).value });
+      const r = await api('report', { type: type, account: $('#rAcc', page).value, from: $('#rFrom', page).value, to: $('#rTo', page).value, location: $('#rLoc', page).value, category: $('#rCat', page).value });
       const keys = r.rows.length ? Object.keys(r.rows[0]) : [];
       last = { rows: r.rows, keys: keys, type: type };
       const isNum = k => typeof r.rows[0][k] === 'number';
-      const cols = keys.map(k => isNum(k) ? { k: k, label: label(k), num: true, html: v => k === 'UsedPct' ? esc(v) + '%' : money(v) } : { k: k, label: label(k), wrap: /^(Description|Particulars)$/.test(k), fmt: /date/i.test(k) ? fmtDate : null });
-      const foot = keys.length && !cash ? `<tfoot><tr>${keys.map((k, i) => i === 0 ? '<td>Total</td>' : (isNum(k) && k !== 'UsedPct' ? `<td class="num">${money(r.rows.reduce((a, x) => a + x[k], 0))}</td>` : '<td></td>')).join('')}</tr></tfoot>` : '';
+      const cols = keys.map(k => isNum(k) ? { k: k, label: label(k), num: true, html: v => k === 'UsedPct' ? esc(v) + '%' : (k === 'Entries' ? esc(v) : money(v)) } : { k: k, label: label(k), wrap: /^(Description|Particulars)$/.test(k), fmt: /date/i.test(k) ? fmtDate : null });
+      const foot = keys.length && !cash ? `<tfoot><tr>${keys.map((k, i) => i === 0 ? '<td>Total</td>' : (isNum(k) && k !== 'UsedPct' ? `<td class="num">${k === 'Entries' ? r.rows.reduce((a, x) => a + x[k], 0) : money(r.rows.reduce((a, x) => a + x[k], 0))}</td>` : '<td></td>')).join('')}</tr></tfoot>` : '';
       body.innerHTML = (cash ? `<div class="kpis"><div class="kpi"><div class="k-label">Opening Balance</div><div class="k-value">${money(r.opening)}</div></div><div class="kpi"><div class="k-label">Closing Balance</div><div class="k-value">${money(r.closing)}</div></div></div>` : '') +
         (r.rows.length ? tableHtml(cols, r.rows, null, foot) : emptyBox('No data for this report', '', 'chart-column'));
     } catch (e) { body.innerHTML = errorBox(e.message); }
   };
   body.addEventListener('click', e => { if (e.target.closest('[data-retry]')) run(); });
-  ['rType', 'rAcc', 'rFrom', 'rTo'].forEach(id => { $('#' + id, page).onchange = run; });
+  ['rType', 'rAcc', 'rFrom', 'rTo', 'rLoc', 'rCat'].forEach(id => { $('#' + id, page).onchange = run; });
   if (can('reports', 'export')) {
     $('#rCsv', page).onclick = () => last.rows.length ? exportCSV('report_' + last.type, last.keys.map(label), last.rows.map(r => last.keys.map(k => r[k]))) : toast('Nothing to export', false);
     $('#rPrint', page).onclick = () => window.print();
