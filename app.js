@@ -53,6 +53,7 @@ const ICONS = {
   "chevron-left":"<path d=\"m15 18-6-6 6-6\"/>",
   "chevron-right":"<path d=\"m9 18 6-6-6-6\"/>",
   "alert":"<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>",
+  "camera":"<path d=\"M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z\"/><circle cx=\"12\" cy=\"13\" r=\"3\"/>",
   "truck":"<path d=\"M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2\"/><path d=\"M15 18H9\"/><path d=\"M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14\"/><circle cx=\"17\" cy=\"18\" r=\"2\"/><circle cx=\"7\" cy=\"18\" r=\"2\"/>"
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -240,6 +241,7 @@ function logout(expired) {
 }
 function applyBoot(r) {
   S.me = r.me; S.cfg = r.config; S.modules = r.modules; S.packageModes = r.packageModes; S.paymentTypes = r.paymentTypes; S.adjMode = r.adjMode;
+  S.skew = r.serverMs ? r.serverMs - Date.now() : 0;      // phone clock vs server clock (for photo stamps)
   S.project = r.project; S.locations = r.locations; S.packages = r.packages; S.parties = r.parties; S.users = r.users; S.walletUsers = r.walletUsers || []; S.pending = r.pending;
   const initials = S.me.name.split(/\s+/).map(x => x[0] || '').slice(0, 2).join('').toUpperCase();
   $('#who').innerHTML = `<span class="avatar">${esc(initials)}</span><span><b>${esc(S.me.name)}</b><small>${esc(S.me.roleName)}</small></span>`;
@@ -311,6 +313,49 @@ function route() {
 }
 function closeMenu() { $('#sidebar').classList.remove('open'); $('#scrim').classList.remove('show'); }
 
+/* ---- In-app camera: live camera only (no gallery), photo stamped with server time + details ---- */
+function stampTime() {
+  const d = new Date(Date.now() + (S.skew || 0));
+  return pad2(d.getDate()) + '-' + pad2(d.getMonth() + 1) + '-' + d.getFullYear() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+}
+function openCamera(lines) {
+  return new Promise((resolve, reject) => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return reject(new Error('Is phone / browser mein camera nahi khul raha. Chrome mein app kholo.'));
+    const m = modal('Photo lo', `<div class="cam"><video playsinline autoplay muted></video><img class="hidden" alt="Captured photo"></div><div class="err cam-err" role="alert"></div>`,
+      `<button class="btn btn-ghost" type="button" data-c="flip">Camera badlo</button><button class="btn btn-ghost hidden" type="button" data-c="retake">Dobara lo</button>` +
+      `<button class="btn btn-primary" type="button" data-c="snap">${ic('camera')}Photo khicho</button><button class="btn btn-primary hidden" type="button" data-c="use">Ye photo use karo</button>`, 'narrow cam-modal');
+    const video = $('video', m.el), img = $('img', m.el), btn = k => $(`[data-c="${k}"]`, m.el);
+    let stream = null, facing = 'environment', blob = null, finished = false;
+    const stopStream = () => { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; };
+    const start = async () => {
+      stopStream();
+      try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }); video.srcObject = stream; $('.cam-err', m.el).textContent = ''; }
+      catch (e) { $('.cam-err', m.el).textContent = 'Camera nahi khula. Browser mein camera ki permission "Allow" karo, phir dobara try karo.'; }
+    };
+    const finish = val => { if (finished) return; finished = true; stopStream(); m.close(); resolve(val); };
+    const mode = shot => { video.classList.toggle('hidden', shot); img.classList.toggle('hidden', !shot); ['snap', 'flip'].forEach(k => btn(k).classList.toggle('hidden', shot)); ['retake', 'use'].forEach(k => btn(k).classList.toggle('hidden', !shot)); };
+    $('.modal-x', m.el).onclick = () => finish(null);
+    btn('flip').onclick = () => { facing = facing === 'environment' ? 'user' : 'environment'; start(); };
+    btn('retake').onclick = () => { blob = null; mode(false); };
+    btn('use').onclick = () => finish(new File([blob], 'photo_' + Date.now() + '.jpg', { type: 'image/jpeg' }));
+    btn('snap').onclick = () => {
+      const w = video.videoWidth, h = video.videoHeight;
+      if (!w || !h) return toast('Camera abhi ready nahi hai', false);
+      const k = Math.min(1, CONFIG.MAX_IMAGE_PX / Math.max(w, h)), cv = document.createElement('canvas');
+      cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+      const c = cv.getContext('2d');
+      c.drawImage(video, 0, 0, cv.width, cv.height);
+      const all = [stampTime()].concat((lines || []).filter(Boolean).map(String), [S.me ? S.me.name : '']).filter(Boolean);
+      const fs = Math.max(16, Math.round(cv.width / 42)), lh = Math.round(fs * 1.35), pad = Math.round(fs * 0.7), bh = all.length * lh + pad * 2;
+      c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(0, cv.height - bh, cv.width, bh);
+      c.fillStyle = '#ffffff'; c.textBaseline = 'top';
+      all.forEach((t, i) => { c.font = (i === 0 ? '700 ' : '600 ') + fs + 'px system-ui, sans-serif'; c.fillText(t, pad, cv.height - bh + pad + i * lh, cv.width - pad * 2); });
+      cv.toBlob(b => { blob = b; img.src = URL.createObjectURL(b); mode(true); }, 'image/jpeg', 0.88);
+    };
+    start();
+  });
+}
+
 /* =====================================================================
    4. FORMS — schema-driven modal form with validation, draft, double-submit guard
    field: { name, label, type, required, options, optionsFn, dependsOn, showIf, hint, wide, min, compute }
@@ -337,10 +382,17 @@ function formModal(o) {
     let inp;
     if (f.type === 'select') inp = `<select class="input" name="${f.name}">${optHtml(f.optionsFn ? f.optionsFn(vals) : f.options, v, f.placeholder)}</select>`;
     else if (f.type === 'textarea') inp = `<textarea class="input" name="${f.name}" maxlength="500">${esc(v)}</textarea>`;
-    else if (f.type === 'file') inp = `<input class="input" type="file" name="${f.name}" ${f.camera ? 'accept="image/*" capture="environment"' : 'accept="image/jpeg,image/png,application/pdf"'}>${v ? `<small><a href="${esc(v)}" target="_blank" rel="noopener">View current file</a></small>` : ''}`;
-    else if (f.type === 'files') inp = `<input class="input" type="file" name="${f.name}" multiple accept="image/jpeg,image/png,application/pdf">${Array.isArray(v) && v.length ? `<small class="muted">${v.length} saved: ${billChips(v)} New photos chunoge toh ye replace ho jaayengi.</small>` : ''}`;
+    else if (f.type === 'file' || f.type === 'files') {
+      const multi = f.type === 'files';
+      const saved = multi ? (Array.isArray(v) && v.length ? `<small class="muted">${v.length} saved: ${billChips(v)} Nayi photo daaloge toh ye replace ho jaayengi.</small>` : '')
+        : (v ? `<small><a href="${esc(v)}" target="_blank" rel="noopener">View saved photo</a></small>` : '');
+      inp = `<div class="cam-field"><button class="btn ${f.camera ? 'btn-primary' : 'btn-ghost'}" type="button" data-cam="${f.name}">${ic('camera')}${f.camera ? 'Photo lo (camera)' : 'Camera'}</button>` +
+        (f.camera ? '' : `<input class="input" type="file" name="${f.name}" ${multi ? 'multiple ' : ''}accept="image/jpeg,image/png,application/pdf">`) +
+        `</div><div class="cam-thumbs" data-thumbs="${f.name}"></div>${saved}`;
+    }
     else inp = `<input class="input" type="${f.type || 'text'}" name="${f.name}" value="${esc(v)}" ${f.type === 'number' ? 'step="any" min="0" inputmode="decimal"' : ''} ${f.type === 'date' && f.maxToday ? `max="${today()}"` : ''} ${f.type === 'password' ? 'inputmode="numeric" autocomplete="new-password"' : ''} maxlength="${f.max || 200}">`;
-    return `<label class="field ${f.wide || f.type === 'textarea' ? 'wide' : ''}" data-f="${f.name}">${lbl}${inp}${f.hint ? `<small class="muted">${esc(f.hint)}</small>` : ''}</label>`;
+    const tag = f.type === 'file' || f.type === 'files' ? 'div' : 'label';
+    return `<${tag} class="field ${f.wide || f.type === 'textarea' || tag === 'div' ? 'wide' : ''}" data-f="${f.name}">${lbl}${inp}${f.hint ? `<small class="muted">${esc(f.hint)}</small>` : ''}</${tag}>`;
   };
 
   const m = modal(o.title,
@@ -384,6 +436,25 @@ function formModal(o) {
   form.addEventListener('input', e => sync(e.target.name));
   form.addEventListener('change', e => sync(e.target.name));
   form.addEventListener('submit', e => e.preventDefault());
+  const cam = {};                                   // photos taken with the in-app camera, per field
+  const drawThumbs = name => {
+    const host = $(`[data-thumbs="${name}"]`, form); if (!host) return;
+    host.innerHTML = (cam[name] || []).map((fl, i) => `<span class="cam-thumb"><img src="${URL.createObjectURL(fl)}" alt="Photo ${i + 1}"><button type="button" data-rm="${name}|${i}" aria-label="Remove photo">&times;</button></span>`).join('');
+  };
+  form.addEventListener('click', async e => {
+    const rm = e.target.closest('[data-rm]');
+    if (rm) { const p = rm.dataset.rm.split('|'); cam[p[0]].splice(+p[1], 1); return drawThumbs(p[0]); }
+    const b = e.target.closest('[data-cam]'); if (!b) return;
+    const f = o.fields.find(x => x.name === b.dataset.cam), el = form.elements[f.name];
+    const max = f.type === 'files' ? (f.maxFiles || 5) : 1;
+    if (f.type === 'files' && (cam[f.name] || []).length + (el && el.files ? el.files.length : 0) >= max) return toast('Maximum ' + max + ' photos', false);
+    try {
+      const file = await openCamera(f.stamp ? f.stamp(collect()) : [o.title]);
+      if (!file) return;
+      cam[f.name] = f.type === 'file' ? [file] : (cam[f.name] || []).concat([file]);
+      drawThumbs(f.name);
+    } catch (x) { toast(x.message, false); }
+  });
   sync(null);
 
   const cancel = () => { if (dKey) localStorage.removeItem(dKey); m.close(); };   // explicit cancel discards the draft
@@ -403,9 +474,10 @@ function formModal(o) {
         else if (f.type === 'number' && v[f.name] !== '' && (!isFinite(v[f.name]) || v[f.name] < 0)) msg = f.label + ' must be a valid number';
         else if (f.type === 'number' && f.positive && !(v[f.name] > 0)) msg = f.label + ' must be greater than zero';
       }
-      if (!hidden && f.type === 'file' && f.required && !form.elements[f.name].files.length && !vals[f.name]) msg = f.label + ' is required';
+      const fel = form.elements[f.name], picked = (fel && fel.files ? fel.files.length : 0) + (cam[f.name] || []).length;
+      if (!hidden && f.type === 'file' && f.required && !picked && !vals[f.name]) msg = f.label + ' is required';
       if (!hidden && f.type === 'files') {
-        const n = form.elements[f.name].files.length || (vals[f.name] || []).length, max = f.maxFiles || 5;
+        const n = picked || (vals[f.name] || []).length, max = f.maxFiles || 5;
         if (f.required && n < 1) msg = f.label + ' is required';
         else if (n > max) msg = 'Maximum ' + max + ' files allowed';
       }
@@ -420,18 +492,15 @@ function formModal(o) {
     all.forEach(b => { b.disabled = true; }); busy(btn, true);
     try {
       for (const f of o.fields) {
-        if (f.type === 'files') {
-          const files = Array.from(form.elements[f.name].files);
-          if (files.length) {
-            const urls = [];
-            for (const file of files) urls.push(await uploadFile(file));
-            v[f.name] = urls; vals[f.name] = urls; form.elements[f.name].value = '';
-          }
-          continue;
-        }
-        if (f.type !== 'file') continue;
-        const file = form.elements[f.name].files[0];
-        if (file) { v[f.name] = await uploadFile(file); vals[f.name] = v[f.name]; form.elements[f.name].value = ''; }
+        if (f.type !== 'file' && f.type !== 'files') continue;
+        const el = form.elements[f.name];
+        const files = (el && el.files ? Array.from(el.files) : []).concat(cam[f.name] || []);
+        if (!files.length) continue;
+        const urls = [];
+        for (const file of files) urls.push(await uploadFile(file));
+        v[f.name] = f.type === 'file' ? urls[0] : urls; vals[f.name] = v[f.name];
+        if (el) el.value = '';
+        cam[f.name] = []; drawThumbs(f.name);
       }
       await o.onSubmit(v, buttons[btnIdx], requestKey);
       if (dKey) localStorage.removeItem(dKey);
@@ -745,7 +814,7 @@ function expenseForm(row, done) {
       { name: 'TaxAmount', label: 'Tax Amount', type: 'number' },
       { name: 'calc', type: 'info', compute: v => 'Total: ' + money((Number(v.BaseAmount) || 0) + (Number(v.TaxAmount) || 0)) },
       { name: 'InvoiceNo', label: 'Invoice / Bill No.', max: 60 }, { name: 'InvoiceDate', label: 'Invoice Date', type: 'date' },
-      { name: 'BillLink', label: 'Bill / Receipt (photo or PDF)', type: 'file', wide: true }
+      { name: 'BillLink', label: 'Bill / Receipt (photo or PDF)', type: 'file', wide: true, stamp: v => ['BILL · ' + (v.Category || ''), (v.InvoiceNo ? 'Inv ' + v.InvoiceNo : '') + (v.BaseAmount ? ' · ' + money(v.BaseAmount) : '')] }
     ],
     buttons: [{ label: 'Save Draft', submit: false }, { label: 'Submit for Approval', primary: true, submit: true }],
     validate: v => v.ExpenseDate > today() ? 'Expense date cannot be in the future' : null,
@@ -853,7 +922,8 @@ function walletExpenseForm(row, done) {
       { name: 'LocationID', label: 'Location', type: 'select', options: S.locations.map(l => ({ v: l.LocationID, l: l.DisplayName })), required: S.locations.length > 0 },
       { name: 'PaidTo', label: 'Paid To (kisko diya)', required: true, max: 120 },
       { name: 'Description', label: 'Description', type: 'textarea', required: true },
-      { name: 'BillLinks', label: 'Bill photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true, hint: 'Camera se photo lo ya gallery se chuno — ek saath 5 tak.' }
+      { name: 'BillLinks', label: 'Bill photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true, hint: 'Camera se photo lo ya gallery se chuno — ek saath 5 tak.',
+        stamp: v => ['BILL · ' + (v.SubCategory || v.Category || ''), (v.PaidTo || '') + (v.Amount ? ' · ' + money(v.Amount) : ''), locName(v.LocationID)] }
     ],
     buttons: [{ label: row ? 'Save & Resend' : 'Submit', primary: true }],
     validate: v => v.ExpenseDate > today() ? 'Date cannot be in the future' : (walletItems(v.Category).length && !v.SubCategory ? 'Item is required' : null),
@@ -975,7 +1045,7 @@ function machineStartForm(m, done) {
     fields: [
       { name: 'locationId', label: 'Location', type: 'select', options: locOpts(), required: S.locations.length > 0, wide: true },
       { name: 'reading', label: 'Meter reading (abhi)', type: 'number', required: true, wide: true },
-      { name: 'photo', label: 'Meter ki photo (camera)', type: 'file', camera: true, required: true, wide: true },
+      { name: 'photo', label: 'Meter ki photo', type: 'file', camera: true, required: true, wide: true, stamp: v => [m.name + ' · START', 'Meter: ' + (v.reading === '' ? '—' : v.reading), locName(v.locationId)] },
       { name: 'note', type: 'info', compute: () => 'Start time server se apne aap save hoga.' }
     ],
     buttons: [{ label: 'Start', primary: true }],
@@ -989,7 +1059,7 @@ function machineStopForm(m, done) {
     fields: [
       { name: 'info', type: 'info', compute: () => 'Start: ' + fmtDate(r.startAt) + ' · Reading ' + r.startReading },
       { name: 'reading', label: 'Meter reading (abhi)', type: 'number', required: true, wide: true },
-      { name: 'photo', label: 'Meter ki photo (camera)', type: 'file', camera: true, required: true, wide: true },
+      { name: 'photo', label: 'Meter ki photo', type: 'file', camera: true, required: true, wide: true, stamp: v => [m.name + ' · STOP', 'Meter: ' + (v.reading === '' ? '—' : v.reading), r.location] },
       { name: 'manual', label: 'Kitne ghante chali (aapke hisaab se)', type: 'number', required: true, positive: true, wide: true }
     ],
     validate: v => (v.reading < Number(r.startReading) ? 'Stop reading, start reading (' + r.startReading + ') se kam nahi ho sakti' : (v.manual > 24 ? 'Ghante 24 se zyada nahi ho sakte' : null)),
@@ -1007,7 +1077,7 @@ function machineTripForm(m, done) {
       { name: 'date', label: 'Date', type: 'date', required: true, maxToday: true, wide: true },
       { name: 'locationId', label: 'Location', type: 'select', options: locOpts(), required: S.locations.length > 0, wide: true },
       { name: 'trips', label: 'Kitne trips', type: 'number', required: true, positive: true, wide: true },
-      { name: 'photo', label: 'Photo (parchi / machine)', type: 'file', camera: true, required: true, wide: true },
+      { name: 'photo', label: 'Photo (parchi / machine)', type: 'file', camera: true, required: true, wide: true, stamp: v => [m.name + ' · TRIPS: ' + (v.trips || '—'), locName(v.locationId)] },
       { name: 'remarks', label: 'Remarks', type: 'textarea' }
     ],
     buttons: [{ label: 'Save', primary: true }],
@@ -1025,7 +1095,7 @@ function machinePayForm(m, done) {
       { name: 'LocationID', label: 'Location', type: 'select', options: locOpts(), required: S.locations.length > 0 },
       { name: 'PaidTo', label: 'Paid to', required: true, max: 120 },
       { name: 'Description', label: 'Description', type: 'textarea', required: true },
-      { name: 'BillLinks', label: 'Bill / receipt photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true }
+      { name: 'BillLinks', label: 'Bill / receipt photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true, stamp: v => ['PAYMENT · ' + m.name, (v.PaidTo || '') + (v.Amount ? ' · ' + money(v.Amount) : '')] }
     ],
     buttons: [{ label: 'Submit for approval', primary: true }],
     validate: v => (v.Amount > m.balance + 0.005 ? 'Baaki amount sirf ' + money(m.balance) + ' hai' : null),
