@@ -52,7 +52,8 @@ const ICONS = {
   "scale":"<path d=\"M12 3v18\"/><path d=\"m19 8 3 8a5 5 0 0 1-6 0zV7\"/><path d=\"M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1\"/><path d=\"m5 8 3 8a5 5 0 0 1-6 0zV7\"/><path d=\"M7 21h10\"/>",
   "chevron-left":"<path d=\"m15 18-6-6 6-6\"/>",
   "chevron-right":"<path d=\"m9 18 6-6-6-6\"/>",
-  "alert":"<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>"
+  "alert":"<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>",
+  "truck":"<path d=\"M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2\"/><path d=\"M15 18H9\"/><path d=\"M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14\"/><circle cx=\"17\" cy=\"18\" r=\"2\"/><circle cx=\"7\" cy=\"18\" r=\"2\"/>"
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
@@ -278,6 +279,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 const NAV = [
   { id: 'dashboard', icon: 'layout-dashboard', label: 'Dashboard', show: () => can('dashboard', 'view') },
   { id: 'wallet', icon: 'hand-coins', label: 'PM Wallet', show: () => can('wallet', 'view') },
+  { id: 'machines', icon: 'truck', label: 'Machines', show: () => can('wallet', 'view') },
   { id: 'project', icon: 'building', label: 'Project', show: () => can('project', 'view') },
   { id: 'packages', icon: 'package', label: 'Work Packages', show: () => can('packages', 'view') },
   { id: 'budget', icon: 'scale', label: 'Budget & BOQ', show: () => can('budget', 'view') },
@@ -335,7 +337,7 @@ function formModal(o) {
     let inp;
     if (f.type === 'select') inp = `<select class="input" name="${f.name}">${optHtml(f.optionsFn ? f.optionsFn(vals) : f.options, v, f.placeholder)}</select>`;
     else if (f.type === 'textarea') inp = `<textarea class="input" name="${f.name}" maxlength="500">${esc(v)}</textarea>`;
-    else if (f.type === 'file') inp = `<input class="input" type="file" name="${f.name}" accept="image/jpeg,image/png,application/pdf">${v ? `<small><a href="${esc(v)}" target="_blank" rel="noopener">View current file</a></small>` : ''}`;
+    else if (f.type === 'file') inp = `<input class="input" type="file" name="${f.name}" ${f.camera ? 'accept="image/*" capture="environment"' : 'accept="image/jpeg,image/png,application/pdf"'}>${v ? `<small><a href="${esc(v)}" target="_blank" rel="noopener">View current file</a></small>` : ''}`;
     else if (f.type === 'files') inp = `<input class="input" type="file" name="${f.name}" multiple accept="image/jpeg,image/png,application/pdf">${Array.isArray(v) && v.length ? `<small class="muted">${v.length} saved: ${billChips(v)} New photos chunoge toh ye replace ho jaayengi.</small>` : ''}`;
     else inp = `<input class="input" type="${f.type || 'text'}" name="${f.name}" value="${esc(v)}" ${f.type === 'number' ? 'step="any" min="0" inputmode="decimal"' : ''} ${f.type === 'date' && f.maxToday ? `max="${today()}"` : ''} ${f.type === 'password' ? 'inputmode="numeric" autocomplete="new-password"' : ''} maxlength="${f.max || 200}">`;
     return `<label class="field ${f.wide || f.type === 'textarea' ? 'wide' : ''}" data-f="${f.name}">${lbl}${inp}${f.hint ? `<small class="muted">${esc(f.hint)}</small>` : ''}</label>`;
@@ -401,6 +403,7 @@ function formModal(o) {
         else if (f.type === 'number' && v[f.name] !== '' && (!isFinite(v[f.name]) || v[f.name] < 0)) msg = f.label + ' must be a valid number';
         else if (f.type === 'number' && f.positive && !(v[f.name] > 0)) msg = f.label + ' must be greater than zero';
       }
+      if (!hidden && f.type === 'file' && f.required && !form.elements[f.name].files.length && !vals[f.name]) msg = f.label + ' is required';
       if (!hidden && f.type === 'files') {
         const n = form.elements[f.name].files.length || (vals[f.name] || []).length, max = f.maxFiles || 5;
         if (f.required && n < 1) msg = f.label + ' is required';
@@ -855,7 +858,7 @@ function walletExpenseForm(row, done) {
     buttons: [{ label: row ? 'Save & Resend' : 'Submit', primary: true }],
     validate: v => v.ExpenseDate > today() ? 'Date cannot be in the future' : (walletItems(v.Category).length && !v.SubCategory ? 'Item is required' : null),
     onSubmit: async (v, btn, rk) => {
-      await api('saveWalletExpense', { record: Object.assign({ ExpenseID: row ? row.id : '' }, v), requestKey: rk });
+      await api('saveWalletExpense', { record: Object.assign({ ExpenseID: row ? row.id : '', MachineID: row ? row.machineId : '' }, v), requestKey: rk });
       toast(row ? 'Kharcha updated' : 'Kharcha submitted for approval'); done();
     }
   });
@@ -945,6 +948,151 @@ VIEWS.wallet = async page => {
   const fb = $('#wFund', page); if (fb) fb.onclick = () => fundForm(w.userId, reload);
   const ab = $('#wAdd', page); if (ab) ab.onclick = () => walletExpenseForm(null, reload);
   const rb = $('#wReq', page); if (rb) rb.onclick = () => (s.requestPending ? toast('Pehli request abhi pending hai — pehle use approve ya cancel hone do', false) : fundRequestForm(reload));
+};
+
+/* ---------------- Machines: JCB hours (start/stop meter) · tractor trips ---------------- */
+const MF = { machine: '', location: '', from: '', to: '' };
+const machineItems = () => (S.cfg.SubCategory || []).filter(s => s.parent === 'Plant & Equipment').map(s => s.value);
+const locOpts = () => S.locations.map(l => ({ v: l.LocationID, l: l.DisplayName }));
+const unitOf = m => (m.type === 'Hours' ? 'ghante' : 'trips');
+function machineForm(m, done) {
+  formModal({
+    title: m ? 'Edit Machine' : 'Add Machine', editing: !!m,
+    values: m ? { Name: m.name, Type: m.type, Item: m.item, OwnerName: m.ownerName, OwnerPhone: m.ownerPhone, Rate: m.rate } : { Type: 'Hours' },
+    fields: [
+      { name: 'Name', label: 'Machine name', required: true, wide: true, hint: 'Jaise: JCB 3DX, Tractor – Water Tanker' },
+      { name: 'Type', label: 'Hisaab kaise', type: 'select', required: true, options: [{ v: 'Hours', l: 'Ghante (meter + start/stop)' }, { v: 'Trips', l: 'Trips' }] },
+      { name: 'Item', label: 'Expense item', type: 'select', required: true, options: machineItems() },
+      { name: 'OwnerName', label: 'Machine malik', max: 80 }, { name: 'OwnerPhone', label: 'Phone', max: 20 },
+      { name: 'Rate', label: 'Rate (per ghanta / per trip)', type: 'number', required: true, positive: true }
+    ],
+    onSubmit: async v => { await api('saveMachine', { record: Object.assign({ MachineID: m ? m.id : '' }, v) }); toast('Machine saved'); done(); }
+  });
+}
+function machineStartForm(m, done) {
+  formModal({
+    title: 'Start — ' + m.name, cls: 'narrow', values: {},
+    fields: [
+      { name: 'locationId', label: 'Location', type: 'select', options: locOpts(), required: S.locations.length > 0, wide: true },
+      { name: 'reading', label: 'Meter reading (abhi)', type: 'number', required: true, wide: true },
+      { name: 'photo', label: 'Meter ki photo (camera)', type: 'file', camera: true, required: true, wide: true },
+      { name: 'note', type: 'info', compute: () => 'Start time server se apne aap save hoga.' }
+    ],
+    buttons: [{ label: 'Start', primary: true }],
+    onSubmit: async (v, b, rk) => { await api('machineStart', { machineId: m.id, locationId: v.locationId, reading: v.reading, photo: v.photo, requestKey: rk }); toast(m.name + ' start ho gayi'); done(); }
+  });
+}
+function machineStopForm(m, done) {
+  const r = m.running;
+  formModal({
+    title: 'Stop — ' + m.name, cls: 'narrow', values: {},
+    fields: [
+      { name: 'info', type: 'info', compute: () => 'Start: ' + fmtDate(r.startAt) + ' · Reading ' + r.startReading },
+      { name: 'reading', label: 'Meter reading (abhi)', type: 'number', required: true, wide: true },
+      { name: 'photo', label: 'Meter ki photo (camera)', type: 'file', camera: true, required: true, wide: true },
+      { name: 'manual', label: 'Kitne ghante chali (aapke hisaab se)', type: 'number', required: true, positive: true, wide: true }
+    ],
+    validate: v => (v.reading < Number(r.startReading) ? 'Stop reading, start reading (' + r.startReading + ') se kam nahi ho sakti' : (v.manual > 24 ? 'Ghante 24 se zyada nahi ho sakte' : null)),
+    buttons: [{ label: 'Stop', primary: true }],
+    onSubmit: async v => {
+      const res = await api('machineStop', { logId: r.logId, reading: v.reading, photo: v.photo, manual: v.manual });
+      toast(res.flags ? m.name + ' stop — fark mila, owner ko flag dikhega' : m.name + ' stop ho gayi', !res.flags); done();
+    }
+  });
+}
+function machineTripForm(m, done) {
+  formModal({
+    title: 'Trips — ' + m.name, cls: 'narrow', values: { date: today() },
+    fields: [
+      { name: 'date', label: 'Date', type: 'date', required: true, maxToday: true, wide: true },
+      { name: 'locationId', label: 'Location', type: 'select', options: locOpts(), required: S.locations.length > 0, wide: true },
+      { name: 'trips', label: 'Kitne trips', type: 'number', required: true, positive: true, wide: true },
+      { name: 'photo', label: 'Photo (parchi / machine)', type: 'file', camera: true, required: true, wide: true },
+      { name: 'remarks', label: 'Remarks', type: 'textarea' }
+    ],
+    buttons: [{ label: 'Save', primary: true }],
+    onSubmit: async (v, b, rk) => { await api('machineTrip', { machineId: m.id, date: v.date, locationId: v.locationId, trips: v.trips, photo: v.photo, remarks: v.remarks, requestKey: rk }); toast('Trips save ho gaye'); done(); }
+  });
+}
+function machinePayForm(m, done) {
+  formModal({
+    title: 'Payment — ' + m.name,
+    values: { ExpenseDate: today(), Amount: m.balance > 0 ? m.balance : '', PaidTo: m.ownerName || '', Description: m.name + ' — ' + m.qty + ' ' + unitOf(m) + ' ka payment' },
+    fields: [
+      { name: 'calc', type: 'info', compute: () => m.qty + ' ' + unitOf(m) + ' × ' + money(m.rate) + ' = ' + money(m.payable) + ' · Diya ' + money(m.paid) + ' · Baaki ' + money(m.balance) },
+      { name: 'ExpenseDate', label: 'Date', type: 'date', required: true, maxToday: true },
+      { name: 'Amount', label: 'Amount', type: 'number', required: true, positive: true },
+      { name: 'LocationID', label: 'Location', type: 'select', options: locOpts(), required: S.locations.length > 0 },
+      { name: 'PaidTo', label: 'Paid to', required: true, max: 120 },
+      { name: 'Description', label: 'Description', type: 'textarea', required: true },
+      { name: 'BillLinks', label: 'Bill / receipt photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true }
+    ],
+    buttons: [{ label: 'Submit for approval', primary: true }],
+    validate: v => (v.Amount > m.balance + 0.005 ? 'Baaki amount sirf ' + money(m.balance) + ' hai' : null),
+    onSubmit: async (v, b, rk) => {
+      await api('saveWalletExpense', { record: Object.assign({ ExpenseID: '', MachineID: m.id, Category: 'Plant & Equipment', SubCategory: m.item }, v), requestKey: rk });
+      toast('Payment approval ke liye owners ko gaya'); done();
+    }
+  });
+}
+const photoChips = r => [[r.startPhoto, r.type === 'Hours' ? 'Start' : 'Photo'], [r.stopPhoto, 'Stop']].filter(p => p[0]).map(p => `<a class="bill-chip" href="${esc(p[0])}" target="_blank" rel="noopener">${p[1]}</a>`).join(' ');
+VIEWS.machines = async page => {
+  const owner = can('wallet', 'approve'), spender = can('wallet', 'create') && !S.me.isSystem, reload = () => VIEWS.machines(page);
+  page.innerHTML = skeleton(5);
+  let r;
+  try { r = await api('machines', MF); } catch (e) { page.innerHTML = errorBox(e.message); $('[data-retry]', page).onclick = reload; return; }
+  if (location.hash.slice(1) !== 'machines') return;
+  const ms = r.machines, running = ms.filter(m => m.running);
+  const card = (m, i) => `<div class="card mc">
+      <div class="card-head"><h3>${esc(m.name)}</h3>${m.running ? '<span class="badge ok">Chal rahi hai</span>' : ''}</div>
+      <div class="muted">${m.type === 'Hours' ? 'Ghante' : 'Trips'} · ${money(m.rate)} / ${m.type === 'Hours' ? 'ghanta' : 'trip'}${m.ownerName ? ' · ' + esc(m.ownerName) : ''}${m.ownerPhone ? ' · ' + esc(m.ownerPhone) : ''}</div>
+      <div class="mc-stats">
+        <div><span>${m.type === 'Hours' ? 'Ghante (PM)' : 'Trips'}</span><b>${m.qty}</b></div>
+        ${m.type === 'Hours' ? `<div><span>Meter ghante</span><b>${m.meter}</b></div>` : ''}
+        <div><span>Banta hai</span><b>${money(m.payable)}</b></div>
+        <div><span>Diya${m.pending ? ' (incl. pending)' : ''}</span><b>${money(m.paid)}</b></div>
+        <div><span>Baaki</span><b class="${m.balance < 0 ? 'neg' : ''}">${money(m.balance)}</b></div>
+      </div>
+      ${m.flags ? `<div class="mc-flag">${ic('alert')}${m.flags} entry mein fark mila — neeche log dekho</div>` : ''}
+      ${m.running ? `<div class="muted">Start: ${esc(fmtDate(m.running.startAt))} · Reading ${esc(m.running.startReading)}${m.running.location ? ' · ' + esc(m.running.location) : ''}</div>` : ''}
+      <div class="mc-acts">
+        ${spender && m.type === 'Hours' ? (m.running ? `<button class="btn btn-danger" type="button" data-mk="stop" data-mi="${i}">Stop</button>` : `<button class="btn btn-primary" type="button" data-mk="start" data-mi="${i}">Start</button>`) : ''}
+        ${spender && m.type === 'Trips' ? `<button class="btn btn-primary" type="button" data-mk="trip" data-mi="${i}">${ic('plus')}Trips</button>` : ''}
+        ${spender ? `<button class="btn btn-ghost" type="button" data-mk="pay" data-mi="${i}">Payment</button>` : ''}
+        ${owner ? `<button class="btn btn-ghost" type="button" data-mk="edit" data-mi="${i}">Edit</button>` : ''}
+      </div></div>`;
+  page.innerHTML = `
+    <div class="toolbar"><b>${owner ? 'Machines — ghante, trips aur payment' : 'Machines'}</b><span class="spacer"></span>${owner ? `<button class="btn btn-primary" id="mAdd" type="button">${ic('plus')}Machine</button>` : ''}</div>
+    ${running.length ? `<div class="banner">${ic('clock')}Abhi chal rahi: ${running.map(m => esc(m.name) + ' (' + esc(String(fmtDate(m.running.startAt)).slice(11)) + ' se)').join(', ')}</div>` : ''}
+    ${ms.length ? `<div class="mc-grid">${ms.map(card).join('')}</div>` : emptyBox('Abhi koi machine nahi', owner ? '"+ Machine" se JCB / Tractor add karo.' : 'Owner se machine add karwao.', 'truck')}
+    <div class="card"><div class="card-head"><h3>Machine log</h3><button class="btn btn-ghost" id="mCsv" type="button">${ic('download')}CSV</button></div>
+      <div class="toolbar">
+        <select class="input sm" id="fM">${optHtml(ms.map(m => ({ v: m.id, l: m.name })), MF.machine, 'Machine: All')}</select>
+        <select class="input sm" id="fL">${optHtml(locOpts(), MF.location, 'Location: All')}</select>
+        <label class="date-f">From<input class="input sm" type="date" id="fF" value="${esc(MF.from)}"></label><label class="date-f">To<input class="input sm" type="date" id="fT" value="${esc(MF.to)}"></label>
+      </div><div id="mLogs"></div></div>`;
+  const cols = [
+    { k: 'date', label: 'Date', html: (v, x) => `<b>${esc(fmtDate(v))}</b><small class="sub">${esc(x.by)}</small>` },
+    { k: 'machine', label: 'Machine / Location', html: (v, x) => esc(v) + `<small class="sub">${esc(x.location || '—')}</small>` },
+    { k: 'qty', label: 'PM ghante / trips', num: true, html: (v, x) => (v === '' ? '—' : `<b>${esc(v)}</b>`) },
+    { k: 'startReading', label: 'Meter reading', html: (v, x) => (x.type !== 'Hours' ? '—' : esc(v) + ' → ' + (x.status === 'Running' ? '<span class="badge ok">Running</span>' : esc(x.stopReading) + `<small class="sub">Meter ${esc(x.meter)}h · Ghadi ${esc(x.clock)}h</small>`)) },
+    { k: 'startPhoto', label: 'Photos', html: (v, x) => photoChips(x) },
+    { k: 'flags', label: 'Check', wrap: true, html: v => (v ? `<span class="badge bad">Fark</span><small class="sub flag-txt">${esc(v)}</small>` : '<span class="badge ok">OK</span>') }
+  ];
+  const acts = r.logs.some(x => x.canDelete) ? x => (x.canDelete ? [{ label: x.status === 'Running' && !S.me.isSystem ? 'Cancel' : 'Delete', danger: true, fn: y => removeRow('deleteMachineLog', { id: y.id }, (y.status === 'Running' ? 'Ye start entry cancel karni hai?' : 'Delete log ' + y.id + '?'), reload) }] : []) : null;
+  const host = $('#mLogs', page);
+  host.innerHTML = r.logs.length ? tableHtml(cols, r.logs, acts) : '<p class="muted">Is filter mein koi entry nahi.</p>';
+  host.onclick = e => { const a = e.target.closest('[data-i]'); if (a && acts) acts(r.logs[+a.dataset.i])[+a.dataset.j].fn(r.logs[+a.dataset.i]); };
+  const grid = $('.mc-grid', page);
+  if (grid) grid.onclick = e => {
+    const b = e.target.closest('[data-mk]'); if (!b) return;
+    const m = ms[+b.dataset.mi];
+    ({ start: () => machineStartForm(m, reload), stop: () => machineStopForm(m, reload), trip: () => machineTripForm(m, reload), pay: () => machinePayForm(m, reload), edit: () => machineForm(m, reload) })[b.dataset.mk]();
+  };
+  const add = $('#mAdd', page); if (add) add.onclick = () => machineForm(null, reload);
+  [['fM', 'machine'], ['fL', 'location'], ['fF', 'from'], ['fT', 'to']].forEach(p => { $('#' + p[0], page).onchange = e => { MF[p[1]] = e.target.value; reload(); }; });
+  $('#mCsv', page).onclick = () => exportCSV('machine_log', ['Date', 'Machine', 'Location', 'Start reading', 'Stop reading', 'PM hours/trips', 'Meter hours', 'Clock hours', 'Status', 'Flags', 'Start time', 'Stop time', 'Entered by', 'Start/Trip photo', 'Stop photo'],
+    r.logs.map(x => [x.date, x.machine, x.location, x.startReading, x.stopReading, x.qty, x.meter, x.clock, x.status, x.flags, x.startAt, x.stopAt, x.by, x.startPhoto, x.stopPhoto]));
 };
 
 /* ---------------- Parties ---------------- */
