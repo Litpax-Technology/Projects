@@ -3,7 +3,7 @@
 /* =====================================================================
    1. CORE — state, helpers, JSONP api, upload, toast, modal
    ===================================================================== */
-const S = { token: null, me: null, cfg: {}, modules: [], packageModes: [], paymentTypes: [], adjMode: '', project: null, locations: [], packages: [], parties: [], users: [], pending: 0 };
+const S = { token: null, me: null, cfg: {}, modules: [], packageModes: [], paymentTypes: [], adjMode: '', project: null, locations: [], packages: [], parties: [], users: [], walletUsers: [], pending: 0 };
 
 const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -59,7 +59,7 @@ const ic = n => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="current
 /* ---- Fast data: recent read results are remembered so pages open instantly.
         Any change (save / approve / delete / payment …) clears everything,
         so a page never shows figures from before that change. ---- */
-const READS = { bootstrap: 1, dashboard: 1, list: 1, listApprovals: 1, partyLedger: 1, payables: 1, report: 1 };
+const READS = { bootstrap: 1, dashboard: 1, list: 1, listApprovals: 1, partyLedger: 1, payables: 1, report: 1, wallet: 1 };
 const DC = new Map(), DC_TTL = 5 * 60 * 1000;
 let DC_GEN = 0;
 const dcKey = (action, data) => action + '|' + JSON.stringify(data || {});
@@ -203,9 +203,10 @@ function exportCSV(name, headers, rows) {
   document.body.appendChild(a); a.click(); a.remove();
 }
 function badge(v) {
-  const cls = { Approved: 'ok', Paid: 'ok', Completed: 'ok', Rejected: 'bad', Delayed: 'bad', Submitted: 'info', Pending: 'info', 'Partially Paid': 'info', 'In Progress': 'info', Active: 'info' }[v] || '';
+  const cls = { Approved: 'ok', Paid: 'ok', Completed: 'ok', Rejected: 'bad', Delayed: 'bad', Submitted: 'info', Pending: 'info', 'Partially Paid': 'info', 'Partially Approved': 'info', 'In Progress': 'info', Active: 'info' }[v] || '';
   return v ? `<span class="badge ${cls}">${esc(v)}</span>` : '';
 }
+const billChips = links => (links || []).length ? `<span class="bill-chips">${links.map((u, i) => `<a class="bill-chip" href="${esc(u)}" target="_blank" rel="noopener">Bill ${i + 1}</a>`).join('')}</span>` : '<span class="badge bad">No bill attached</span>';
 
 /* =====================================================================
    2. AUTH — login, session, logout
@@ -238,7 +239,7 @@ function logout(expired) {
 }
 function applyBoot(r) {
   S.me = r.me; S.cfg = r.config; S.modules = r.modules; S.packageModes = r.packageModes; S.paymentTypes = r.paymentTypes; S.adjMode = r.adjMode;
-  S.project = r.project; S.locations = r.locations; S.packages = r.packages; S.parties = r.parties; S.users = r.users; S.pending = r.pending;
+  S.project = r.project; S.locations = r.locations; S.packages = r.packages; S.parties = r.parties; S.users = r.users; S.walletUsers = r.walletUsers || []; S.pending = r.pending;
   const initials = S.me.name.split(/\s+/).map(x => x[0] || '').slice(0, 2).join('').toUpperCase();
   $('#who').innerHTML = `<span class="avatar">${esc(initials)}</span><span><b>${esc(S.me.name)}</b><small>${esc(S.me.roleName)}</small></span>`;
   $('#projectName').textContent = S.project ? S.project.ProjectName : '';
@@ -276,6 +277,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
    ===================================================================== */
 const NAV = [
   { id: 'dashboard', icon: 'layout-dashboard', label: 'Dashboard', show: () => can('dashboard', 'view') },
+  { id: 'wallet', icon: 'hand-coins', label: 'PM Wallet', show: () => can('wallet', 'view') },
   { id: 'project', icon: 'building', label: 'Project', show: () => can('project', 'view') },
   { id: 'packages', icon: 'package', label: 'Work Packages', show: () => can('packages', 'view') },
   { id: 'budget', icon: 'scale', label: 'Budget & BOQ', show: () => can('budget', 'view') },
@@ -334,6 +336,7 @@ function formModal(o) {
     if (f.type === 'select') inp = `<select class="input" name="${f.name}">${optHtml(f.optionsFn ? f.optionsFn(vals) : f.options, v, f.placeholder)}</select>`;
     else if (f.type === 'textarea') inp = `<textarea class="input" name="${f.name}" maxlength="500">${esc(v)}</textarea>`;
     else if (f.type === 'file') inp = `<input class="input" type="file" name="${f.name}" accept="image/jpeg,image/png,application/pdf">${v ? `<small><a href="${esc(v)}" target="_blank" rel="noopener">View current file</a></small>` : ''}`;
+    else if (f.type === 'files') inp = `<input class="input" type="file" name="${f.name}" multiple accept="image/jpeg,image/png,application/pdf">${Array.isArray(v) && v.length ? `<small class="muted">${v.length} saved: ${billChips(v)} New photos chunoge toh ye replace ho jaayengi.</small>` : ''}`;
     else inp = `<input class="input" type="${f.type || 'text'}" name="${f.name}" value="${esc(v)}" ${f.type === 'number' ? 'step="any" min="0" inputmode="decimal"' : ''} ${f.type === 'date' && f.maxToday ? `max="${today()}"` : ''} ${f.type === 'password' ? 'inputmode="numeric" autocomplete="new-password"' : ''} maxlength="${f.max || 200}">`;
     return `<label class="field ${f.wide || f.type === 'textarea' ? 'wide' : ''}" data-f="${f.name}">${lbl}${inp}${f.hint ? `<small class="muted">${esc(f.hint)}</small>` : ''}</label>`;
   };
@@ -352,6 +355,7 @@ function formModal(o) {
       if (!el) return;
       if (f.type === 'checkbox') out[f.name] = el.checked;
       else if (f.type === 'file') out[f.name] = vals[f.name] || '';
+      else if (f.type === 'files') out[f.name] = Array.isArray(vals[f.name]) ? vals[f.name] : [];
       else if (f.type === 'number') out[f.name] = el.value === '' ? '' : Number(el.value);
       else out[f.name] = el.value.trim();
     });
@@ -397,6 +401,11 @@ function formModal(o) {
         else if (f.type === 'number' && v[f.name] !== '' && (!isFinite(v[f.name]) || v[f.name] < 0)) msg = f.label + ' must be a valid number';
         else if (f.type === 'number' && f.positive && !(v[f.name] > 0)) msg = f.label + ' must be greater than zero';
       }
+      if (!hidden && f.type === 'files') {
+        const n = form.elements[f.name].files.length || (vals[f.name] || []).length, max = f.maxFiles || 5;
+        if (f.required && n < 1) msg = f.label + ' is required';
+        else if (n > max) msg = 'Maximum ' + max + ' files allowed';
+      }
       if (hidden && f.type !== 'info') v[f.name] = f.type === 'checkbox' ? false : '';
       wrap.classList.toggle('invalid', !!msg);
       if (msg && !bad) bad = msg;
@@ -408,6 +417,15 @@ function formModal(o) {
     all.forEach(b => { b.disabled = true; }); busy(btn, true);
     try {
       for (const f of o.fields) {
+        if (f.type === 'files') {
+          const files = Array.from(form.elements[f.name].files);
+          if (files.length) {
+            const urls = [];
+            for (const file of files) urls.push(await uploadFile(file));
+            v[f.name] = urls; vals[f.name] = urls; form.elements[f.name].value = '';
+          }
+          continue;
+        }
         if (f.type !== 'file') continue;
         const file = form.elements[f.name].files[0];
         if (file) { v[f.name] = await uploadFile(file); vals[f.name] = v[f.name]; form.elements[f.name].value = ''; }
@@ -733,7 +751,7 @@ function expenseForm(row, done) {
   });
 }
 VIEWS.expenses = page => {
-  const editable = r => (r.ApprovalStatus === 'Draft' || r.ApprovalStatus === 'Rejected') && can('expenses', 'edit');
+  const editable = r => (r.ApprovalStatus === 'Draft' || r.ApprovalStatus === 'Rejected') && can('expenses', 'edit') && r.Source !== 'Wallet';
   const lv = listView(page, {
     entity: 'expenses', dates: true, canExport: can('expenses', 'export'), addLabel: 'New Expense', onAdd: can('expenses', 'create') ? () => expenseForm(null, () => lv.reload()) : null,
     filters: [{ k: 'ApprovalStatus', label: 'Approval', options: ['Draft', 'Submitted', 'Approved', 'Rejected'] }, { k: 'PaymentStatus', label: 'Payment', options: ['Unpaid', 'Partially Paid', 'Paid'] }, { k: 'Category', label: 'Category', options: cfgVals('BudgetCategory') }],
@@ -746,7 +764,11 @@ VIEWS.expenses = page => {
       { k: 'PartyName', label: 'Party', html: (v, r) => esc(v || '—') + (r.InvoiceNo ? `<small class="sub">Invoice ${esc(r.InvoiceNo)}</small>` : '') },
       { k: 'InvoiceNo', label: 'Invoice No.', csvOnly: true },
       { k: 'TotalAmount', label: 'Total', num: true, html: v => money(v) }, { k: 'PaidAmount', label: 'Paid', num: true, html: v => money(v) },
-      { k: 'ApprovalStatus', label: 'Status', html: (v, r) => `<span class="badges">${badge(v)}${v === 'Approved' ? badge(r.PaymentStatus) : ''}</span>` + (v === 'Rejected' && r.RejectReason ? `<small class="sub">${esc(r.RejectReason)}</small>` : '') },
+      { k: 'ApprovalStatus', label: 'Status', html: (v, r) => {
+        const part = r.Source === 'Wallet' && v === 'Approved' && r.ApprovedAmount !== '' && Number(r.ApprovedAmount) < Number(r.TotalAmount) - 0.005;
+        return `<span class="badges">${badge(part ? 'Partially Approved' : v)}${r.Source === 'Wallet' ? '<span class="badge">PM Wallet</span>' : (v === 'Approved' ? badge(r.PaymentStatus) : '')}</span>` +
+          (r.ApprovalNote ? `<small class="sub">${esc(r.ApprovalNote)}</small>` : (v === 'Rejected' && r.RejectReason ? `<small class="sub">${esc(r.RejectReason)}</small>` : ''));
+      } },
       { k: 'PaymentStatus', label: 'Payment', csvOnly: true }, { k: 'RejectReason', label: 'Reject Reason', csvOnly: true },
       { k: 'EnteredBy', label: 'Entered by', fmt: userName, csvOnly: true }],
     actions: r => {
@@ -773,13 +795,13 @@ VIEWS.approvals = async page => {
   S.pending = r.rows.filter(x => x.canAct).length; buildNav();
   if (!r.rows.length) { page.innerHTML = emptyBox('Nothing is waiting for approval', 'New requests will appear here.', 'circle-check-big'); return; }
   page.innerHTML = r.rows.map((a, i) => `<div class="card ap-card fade-in">
-      <div class="ap-main"><b>${esc(a.title)}</b> <span class="badge info">${esc(a.type === 'Expense' ? a.entityId : 'Budget')}</span>
+      <div class="ap-main"><b>${esc(a.title)}</b> <span class="badge info">${esc(a.type === 'Expense' ? (a.source === 'Wallet' ? 'PM Wallet · ' : '') + a.entityId : 'Budget')}</span>
         <div>${esc(a.detail)}</div>
         <div class="muted">${esc(fmtDate(a.date))}${a.party ? ' · ' + esc(a.party) : ''}${a.invoiceNo ? ' · Invoice ' + esc(a.invoiceNo) : ''} · Requested by ${esc(a.requestedBy)}</div>
         ${a.type !== 'Expense' ? `<div class="muted">Budget: ${money(a.oldAmount)} → ${money(a.newAmount)}</div>` : ''}
-        ${a.billLink ? `<a href="${esc(a.billLink)}" target="_blank" rel="noopener">View bill</a>` : (a.type === 'Expense' ? '<span class="badge bad">No bill attached</span>' : '')}</div>
+        ${a.type === 'Expense' ? billChips(a.billLinks || (a.billLink ? [a.billLink] : [])) : ''}</div>
       <div class="num"><div class="ap-amt">${money(a.amount)}</div>
-        ${a.canAct ? `<div class="ap-acts"><button class="btn btn-danger" type="button" data-rej="${i}">Reject</button><button class="btn btn-primary" type="button" data-app="${i}">Approve</button></div>` : `<span class="muted">${a.mine ? 'Waiting for approver' : 'Above your approval limit'}</span>`}</div>
+        ${a.canAct ? `<div class="ap-acts"><button class="btn btn-danger" type="button" data-rej="${i}">Reject</button>${a.source === 'Wallet' ? `<button class="btn btn-ghost" type="button" data-part="${i}">Partial</button>` : ''}<button class="btn btn-primary" type="button" data-app="${i}">Approve</button></div>` : `<span class="muted">${a.mine ? 'Waiting for approver' : 'Above your approval limit'}</span>`}</div>
     </div>`).join('');
   const act = async (a, decision, btn) => {
     let remarks = '';
@@ -790,6 +812,107 @@ VIEWS.approvals = async page => {
   };
   $$('[data-app]', page).forEach(b => { b.onclick = () => act(r.rows[+b.dataset.app], 'approve', b); });
   $$('[data-rej]', page).forEach(b => { b.onclick = () => act(r.rows[+b.dataset.rej], 'reject', b); });
+  $$('[data-part]', page).forEach(b => { b.onclick = () => { const a = r.rows[+b.dataset.part]; formModal({
+    title: 'Partial Approve — ' + a.entityId, cls: 'narrow',
+    fields: [{ name: 'claim', type: 'info', compute: () => 'Claimed: ' + money(a.amount) },
+      { name: 'approvedAmount', label: 'Approved Amount', type: 'number', required: true, positive: true, wide: true },
+      { name: 'remarks', label: 'Reason', type: 'textarea', required: true }],
+    buttons: [{ label: 'Partial Approve', primary: true }],
+    validate: v => v.approvedAmount >= Number(a.amount) ? 'Approved amount must be less than ' + money(a.amount) : null,
+    onSubmit: async v => { await api('actApproval', { id: a.id, decision: 'partial', approvedAmount: v.approvedAmount, remarks: v.remarks }); toast('Partially approved'); VIEWS.approvals(page); }
+  }); }; });
+};
+
+/* ---------------- PM Wallet: owner gives fund → PM spends → owner approves ---------------- */
+let walletPick = '';
+function walletExpenseForm(row, done) {
+  formModal({
+    title: row ? 'Edit Kharcha ' + row.id : 'New Kharcha',
+    values: row ? { ExpenseDate: row.date, Amount: row.total, Category: row.category, PaidTo: row.paidTo, Description: row.description, BillLinks: row.bills } : { ExpenseDate: today() },
+    editing: !!row, draftKey: 'walletExpense',
+    fields: [
+      { name: 'ExpenseDate', label: 'Date', type: 'date', required: true, maxToday: true },
+      { name: 'Amount', label: 'Amount', type: 'number', required: true, positive: true },
+      { name: 'Category', label: 'Category', type: 'select', options: cfgVals('BudgetCategory'), required: true },
+      { name: 'PaidTo', label: 'Paid To (kisko diya)', required: true, max: 120 },
+      { name: 'Description', label: 'Description', type: 'textarea', required: true },
+      { name: 'BillLinks', label: 'Bill photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true, hint: 'Camera se photo lo ya gallery se chuno — ek saath 5 tak.' }
+    ],
+    buttons: [{ label: row ? 'Save & Resend' : 'Submit', primary: true }],
+    validate: v => v.ExpenseDate > today() ? 'Date cannot be in the future' : null,
+    onSubmit: async (v, btn, rk) => {
+      await api('saveWalletExpense', { record: Object.assign({ ExpenseID: row ? row.id : '' }, v), requestKey: rk });
+      toast(row ? 'Kharcha updated' : 'Kharcha submitted for approval'); done();
+    }
+  });
+}
+function fundForm(userId, done) {
+  formModal({
+    title: 'PM ko Fund do', values: { FundDate: today(), ReceivedBy: userId }, draftKey: 'fund',
+    fields: [
+      { name: 'ReceivedBy', label: 'Project Manager', type: 'select', required: true, options: S.walletUsers.map(u => ({ v: u.id, l: u.name })) },
+      { name: 'FundDate', label: 'Date', type: 'date', required: true, maxToday: true },
+      { name: 'Amount', label: 'Amount', type: 'number', required: true, positive: true },
+      { name: 'Mode', label: 'Mode', type: 'select', required: true, options: cfgVals('PaymentMode') },
+      { name: 'Remarks', label: 'Remarks', type: 'textarea' },
+      { name: 'by', type: 'info', compute: () => 'Given by: ' + S.me.name }
+    ],
+    buttons: [{ label: 'Save Fund', primary: true }],
+    validate: v => v.FundDate > today() ? 'Date cannot be in the future' : null,
+    onSubmit: async (v, btn, rk) => { await api('giveFund', { record: v, requestKey: rk }); toast('Fund saved'); done(); }
+  });
+}
+VIEWS.wallet = async page => {
+  const owner = can('wallet', 'approve'), spender = can('wallet', 'create') && !S.me.isSystem, reload = () => VIEWS.wallet(page);
+  page.innerHTML = skeleton(5);
+  let w;
+  try { w = await api('wallet', { userId: walletPick }); }
+  catch (e) { page.innerHTML = errorBox(e.message); $('[data-retry]', page).onclick = reload; return; }
+  if (location.hash.slice(1) !== 'wallet' || !page.isConnected) return;
+  if (!w.userId) { page.innerHTML = emptyBox('No project manager has wallet access yet', 'Admin & Settings → Roles & Permissions mein Project Manager role ko PM Wallet → View + Create do.', 'hand-coins'); return; }
+  walletPick = w.userId;
+  const s = w.summary;
+  const kpi = (icon, label, val, sub, cls) => `<div class="kpi ${cls || ''}"><span class="kpi-ic">${ic(icon)}</span><div class="k-label">${esc(label)}</div><div class="k-value">${money(val)}</div>${sub ? `<div class="k-sub">${esc(sub)}</div>` : ''}</div>`;
+  page.innerHTML = `
+    <div class="toolbar">
+      ${owner && S.walletUsers.length > 1 ? `<select class="input sm" id="wPick">${optHtml(S.walletUsers.map(u => ({ v: u.id, l: u.name })), w.userId, 'Select PM')}</select>` : `<b>${esc(owner ? 'Wallet — ' + w.userName : 'Mera Wallet')}</b>`}
+      <span class="spacer"></span>
+      ${owner ? `<button class="btn btn-primary" id="wFund" type="button">${ic('banknote')}Fund do</button>` : ''}
+      ${spender ? `<button class="btn btn-primary" id="wAdd" type="button">${ic('plus')}Kharcha</button>` : ''}
+    </div>
+    <div class="kpis">
+      ${kpi('hand-coins', 'Mila', s.received, s.byOwner.map(o => o.name + ': ' + money(o.amount)).join(' · ') || 'Abhi koi fund nahi')}
+      ${kpi('receipt', 'Kharch', s.spent, s.count + ' entries')}
+      ${kpi('wallet', 'Bacha (haath mein)', s.balance, s.balance < 0 ? 'Mile hue fund se zyada kharch' : '', s.balance < 0 ? 'neg' : '')}
+      ${kpi('clock', 'Pending approval', s.pending)}
+      ${kpi('circle-check-big', 'Approved', s.approved)}
+      ${kpi('alert', 'Not approved', s.notApproved, 'Rejected + partial mein kata', s.notApproved > 0 ? 'neg' : '')}
+    </div>
+    <div class="card"><div class="card-head"><h3>Kharche</h3></div><div id="wExp"></div></div>
+    <div class="card"><div class="card-head"><h3>Fund mila</h3></div><div id="wFunds"></div></div>`;
+  const wire = (host, rows, acts) => { host.onclick = e => { const a = e.target.closest('[data-i]'); if (a && acts) acts(rows[+a.dataset.i])[+a.dataset.j].fn(rows[+a.dataset.i]); }; };
+  const expActs = spender ? r => (r.canEdit ? [{ label: 'Edit', fn: x => walletExpenseForm(x, reload) }] : []) : null;
+  const expHost = $('#wExp', page);
+  expHost.innerHTML = w.expenses.length ? tableHtml([
+    { k: 'id', label: 'Kharcha', html: (v, r) => `<b>${esc(v)}</b><small class="sub">${esc(fmtDate(r.date))}</small>` },
+    { k: 'category', label: 'Category / Paid to', html: (v, r) => esc(v) + `<small class="sub">${esc(r.paidTo)}</small>` },
+    { k: 'description', label: 'Description', wrap: true },
+    { k: 'total', label: 'Amount', num: true, html: v => money(v) },
+    { k: 'approved', label: 'Approved', num: true, html: v => (v === '' ? '—' : money(v)) },
+    { k: 'status', label: 'Status', html: (v, r) => badge(v) + (r.actionBy ? `<small class="sub">by ${esc(r.actionBy)}</small>` : '') + (r.note ? `<small class="sub">${esc(r.note)}</small>` : '') },
+    { k: 'bills', label: 'Bills', html: v => billChips(v) }
+  ], w.expenses, expActs) : '<p class="muted">Abhi koi kharcha nahi.</p>';
+  wire(expHost, w.expenses, expActs);
+  const fundActs = S.me.isSystem ? r => [{ label: 'Delete', danger: true, fn: x => removeRow('deleteFund', { id: x.id }, 'Delete fund entry ' + x.id + ' of ' + money(x.amount) + '?', reload) }] : null;
+  const fundHost = $('#wFunds', page);
+  fundHost.innerHTML = w.funds.length ? tableHtml([
+    { k: 'date', label: 'Date', fmt: fmtDate }, { k: 'givenBy', label: 'Kis owner ne diya' }, { k: 'mode', label: 'Mode' },
+    { k: 'amount', label: 'Amount', num: true, html: v => money(v) }, { k: 'remarks', label: 'Remarks', wrap: true }
+  ], w.funds, fundActs) : '<p class="muted">Abhi koi fund nahi mila.</p>';
+  wire(fundHost, w.funds, fundActs);
+  const pick = $('#wPick', page); if (pick) pick.onchange = () => { walletPick = pick.value; reload(); };
+  const fb = $('#wFund', page); if (fb) fb.onclick = () => fundForm(w.userId, reload);
+  const ab = $('#wAdd', page); if (ab) ab.onclick = () => walletExpenseForm(null, reload);
 };
 
 /* ---------------- Parties ---------------- */
@@ -1028,7 +1151,7 @@ VIEWS.admin = page => {
       const pretty = s => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch (e) { return s || '—'; } };
       listView(host, {
         entity: 'audit', dates: true, canExport: can('audit', 'export'),
-        filters: [{ k: 'Action', label: 'Action', options: ['Create', 'Edit', 'Delete', 'Approve', 'Reject', 'Reopen', 'Login'] }],
+        filters: [{ k: 'Action', label: 'Action', options: ['Create', 'Edit', 'Delete', 'Approve', 'Partial Approve', 'Reject', 'Reopen', 'Login'] }],
         cols: [{ k: 'Timestamp', label: 'When', fmt: v => fmtDate(v) + String(v).slice(16) }, { k: 'UserName', label: 'User' }, { k: 'Role', label: 'Role' }, { k: 'Action', label: 'Action' }, { k: 'Entity', label: 'Record Type' }, { k: 'EntityID', label: 'Record ID' }],
         actions: r => (r.OldValue || r.NewValue) ? [{ label: 'Details', fn: x => modal('Change Details — ' + x.EntityID, `<b>Before</b><pre class="json">${esc(pretty(x.OldValue))}</pre><b>After</b><pre class="json">${esc(pretty(x.NewValue))}</pre>`) }] : []
       });
