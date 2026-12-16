@@ -54,6 +54,9 @@ const ICONS = {
   "chevron-right":"<path d=\"m9 18 6-6-6-6\"/>",
   "alert":"<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>",
   "camera":"<path d=\"M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z\"/><circle cx=\"12\" cy=\"13\" r=\"3\"/>",
+  "warehouse":"<path d=\"M18 21V10a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1v11\"/><path d=\"M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 1.132-1.803l7.95-3.974a2 2 0 0 1 1.837 0l7.948 3.974A2 2 0 0 1 22 8z\"/><path d=\"M6 13h12\"/><path d=\"M6 17h12\"/>",
+  "clipboard":"<rect width=\"8\" height=\"4\" x=\"8\" y=\"2\" rx=\"1\" ry=\"1\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2\"/><path d=\"M12 11h4\"/><path d=\"M12 16h4\"/><path d=\"M8 11h.01\"/><path d=\"M8 16h.01\"/>",
+  "recycle":"<path d=\"M7 19H4.815a1.83 1.83 0 0 1-1.57-.881 1.785 1.785 0 0 1-.004-1.784L7.196 9.5\"/><path d=\"M11 19h8.203a1.83 1.83 0 0 0 1.556-.89 1.784 1.784 0 0 0 0-1.775l-1.226-2.12\"/><path d=\"m14 16-3 3 3 3\"/><path d=\"M8.293 13.596 7.196 9.5 3.1 10.598\"/><path d=\"m9.344 5.811 1.093-1.892A1.83 1.83 0 0 1 11.985 3a1.784 1.784 0 0 1 1.546.888l3.943 6.843\"/><path d=\"m13.378 9.633 4.096 1.098 1.097-4.096\"/>",
   "truck":"<path d=\"M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2\"/><path d=\"M15 18H9\"/><path d=\"M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14\"/><circle cx=\"17\" cy=\"18\" r=\"2\"/><circle cx=\"7\" cy=\"18\" r=\"2\"/>"
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -282,6 +285,9 @@ const NAV = [
   { id: 'dashboard', icon: 'layout-dashboard', label: 'Dashboard', show: () => can('dashboard', 'view') },
   { id: 'wallet', icon: 'hand-coins', label: 'PM Wallet', show: () => can('wallet', 'view') },
   { id: 'machines', icon: 'truck', label: 'Machines', show: () => can('wallet', 'view') },
+  { id: 'work', icon: 'clipboard', label: 'Aaj ka kaam', show: () => can('wallet', 'view') },
+  { id: 'store', icon: 'warehouse', label: 'Store', show: () => can('wallet', 'view') },
+  { id: 'scrap', icon: 'recycle', label: 'Scrap', show: () => can('wallet', 'view') },
   { id: 'project', icon: 'building', label: 'Project', show: () => can('project', 'view') },
   { id: 'packages', icon: 'package', label: 'Work Packages', show: () => can('packages', 'view') },
   { id: 'budget', icon: 'scale', label: 'Budget & BOQ', show: () => can('budget', 'view') },
@@ -374,10 +380,15 @@ function formModal(o) {
   const requestKey = (draft && draft.rk) || uid();
   const buttons = o.buttons || [{ label: 'Save', primary: true }];
 
+  const rowHtml = (f, r) => `<div class="row-item"><select class="input" data-ri>${optHtml(f.options(), r.itemId || '', f.placeholder || 'Select')}</select>` +
+    `<input class="input" type="number" step="any" min="0" inputmode="decimal" data-rq placeholder="Qty" value="${esc(r.qty == null ? '' : r.qty)}">` +
+    `<button class="btn btn-ghost sm" type="button" data-rmrow aria-label="Remove row">&times;</button></div>`;
   const fieldHtml = f => {
     const v = vals[f.name] == null ? '' : vals[f.name];
     const lbl = `<span class="lbl">${esc(f.label)}${f.required ? ' <span class="req">*</span>' : ''}</span>`;
     if (f.type === 'info') return `<div class="field wide" data-f="${f.name}"><div class="info-line" data-info="${f.name}"></div></div>`;
+    if (f.type === 'rows') return `<div class="field wide" data-f="${f.name}">${lbl}<div class="rows" data-rows="${f.name}">${(Array.isArray(v) && v.length ? v : [{}]).map(r => rowHtml(f, r)).join('')}</div>` +
+      `<button class="btn btn-ghost sm" type="button" data-addrow="${f.name}">${ic('plus')}${esc(f.addLabel || 'Add row')}</button>${f.hint ? `<small class="muted">${esc(f.hint)}</small>` : ''}</div>`;
     if (f.type === 'checkbox') return `<label class="field check ${f.wide ? 'wide' : ''}" data-f="${f.name}"><input type="checkbox" name="${f.name}" ${v === true || v === 'TRUE' ? 'checked' : ''}>${lbl}</label>`;
     let inp;
     if (f.type === 'select') inp = `<select class="input" name="${f.name}">${optHtml(f.optionsFn ? f.optionsFn(vals) : f.options, v, f.placeholder)}</select>`;
@@ -405,6 +416,11 @@ function formModal(o) {
     const out = {};
     o.fields.forEach(f => {
       if (f.type === 'info') return;
+      if (f.type === 'rows') {
+        out[f.name] = $$(`[data-rows="${f.name}"] .row-item`, form).map(r => ({ itemId: $('[data-ri]', r).value, qty: $('[data-rq]', r).value === '' ? '' : Number($('[data-rq]', r).value) }))
+          .filter(x => x.itemId || x.qty !== '');
+        return;
+      }
       const el = form.elements[f.name];
       if (!el) return;
       if (f.type === 'checkbox') out[f.name] = el.checked;
@@ -442,6 +458,10 @@ function formModal(o) {
     host.innerHTML = (cam[name] || []).map((fl, i) => `<span class="cam-thumb"><img src="${URL.createObjectURL(fl)}" alt="Photo ${i + 1}"><button type="button" data-rm="${name}|${i}" aria-label="Remove photo">&times;</button></span>`).join('');
   };
   form.addEventListener('click', async e => {
+    const ar = e.target.closest('[data-addrow]');
+    if (ar) { const fr = o.fields.find(x => x.name === ar.dataset.addrow); $(`[data-rows="${fr.name}"]`, form).insertAdjacentHTML('beforeend', rowHtml(fr, {})); return; }
+    const rr = e.target.closest('[data-rmrow]');
+    if (rr) { rr.closest('.row-item').remove(); return; }
     const rm = e.target.closest('[data-rm]');
     if (rm) { const p = rm.dataset.rm.split('|'); cam[p[0]].splice(+p[1], 1); return drawThumbs(p[0]); }
     const b = e.target.closest('[data-cam]'); if (!b) return;
@@ -469,7 +489,7 @@ function formModal(o) {
     o.fields.forEach(f => {
       const wrap = $(`[data-f="${f.name}"]`, form), hidden = wrap.classList.contains('hidden');
       let msg = null;
-      if (!hidden && f.type !== 'info' && f.type !== 'checkbox' && f.type !== 'file') {
+      if (!hidden && ['info', 'checkbox', 'file', 'files', 'rows'].indexOf(f.type) === -1) {
         if (f.required && (v[f.name] === '' || v[f.name] == null)) msg = f.label + ' is required';
         else if (f.type === 'number' && v[f.name] !== '' && (!isFinite(v[f.name]) || v[f.name] < 0)) msg = f.label + ' must be a valid number';
         else if (f.type === 'number' && f.positive && !(v[f.name] > 0)) msg = f.label + ' must be greater than zero';
@@ -1163,6 +1183,200 @@ VIEWS.machines = async page => {
   [['fM', 'machine'], ['fL', 'location'], ['fF', 'from'], ['fT', 'to']].forEach(p => { $('#' + p[0], page).onchange = e => { MF[p[1]] = e.target.value; reload(); }; });
   $('#mCsv', page).onclick = () => exportCSV('machine_log', ['Date', 'Machine', 'Location', 'Start reading', 'Stop reading', 'PM hours/trips', 'Meter hours', 'Clock hours', 'Status', 'Flags', 'Start time', 'Stop time', 'Entered by', 'Start/Trip photo', 'Stop photo'],
     r.logs.map(x => [x.date, x.machine, x.location, x.startReading, x.stopReading, x.qty, x.meter, x.clock, x.status, x.flags, x.startAt, x.stopAt, x.by, x.startPhoto, x.stopPhoto]));
+};
+
+/* ---------------- Site store · Aaj ka kaam · Scrap ---------------- */
+const canEntry = () => S.me.isSystem || can('wallet', 'create') || can('wallet', 'approve');
+const stockOpts = items => items.map(i => ({ v: i.id, l: i.name + ' (stock ' + i.stock + ' ' + i.unit + ')' }));
+const bindActs = (host, rows, acts) => { host.onclick = e => { const a = e.target.closest('[data-i]'); if (a && acts) acts(rows[+a.dataset.i])[+a.dataset.j].fn(rows[+a.dataset.i]); }; };
+const linkChip = (u, label) => (u ? `<a class="bill-chip" href="${esc(u)}" target="_blank" rel="noopener">${esc(label)}</a>` : '');
+
+const SF = { item: '', from: '', to: '' };
+function storeItemForm(it, done) {
+  const locked = it && (it.inQty || it.outQty) && !S.me.isSystem;
+  formModal({
+    title: it ? 'Edit item' : 'Naya item', editing: !!it,
+    values: it ? { Name: it.name, Unit: it.unit, OpeningQty: it.opening, MinStock: it.min || '' } : {},
+    fields: [
+      { name: 'Name', label: 'Item ka naam', required: true, wide: true, hint: 'Jaise: Cement OPC 53, TMT 12mm, Red Bricks' },
+      { name: 'Unit', label: 'Unit', type: 'select', required: true, options: cfgVals('Unit') },
+      { name: 'OpeningQty', label: 'Opening stock', type: 'number', hint: locked ? 'Entries ho chuki hain — opening sirf owner badal sakta hai' : 'Abhi store mein kitna hai' },
+      { name: 'MinStock', label: 'Kam stock alert', type: 'number', hint: 'Isse kam hone pe item red dikhega' }
+    ],
+    onSubmit: async v => { await api('saveStoreItem', { record: Object.assign({ ItemID: it ? it.id : '' }, v) }); toast('Item saved'); done(); }
+  });
+}
+function storeTxnForm(type, items, done) {
+  const isIn = type === 'IN', find = id => items.find(i => i.id === id);
+  formModal({
+    title: isIn ? 'Maal aaya (IN)' : 'Maal nikla (OUT)', values: { TxnDate: today() }, draftKey: 'store' + type,
+    fields: [
+      { name: 'TxnDate', label: 'Date', type: 'date', required: true, maxToday: true },
+      { name: 'ItemID', label: 'Item', type: 'select', required: true, options: stockOpts(items) },
+      { name: 'Qty', label: 'Quantity', type: 'number', required: true, positive: true },
+      isIn ? { name: 'Source', label: 'Kahan se aaya (supplier / challan no.)', required: true, max: 120 }
+        : { name: 'LocationID', label: 'Kahan gaya (location)', type: 'select', options: locOpts(), required: S.locations.length > 0 },
+      { name: 'Remarks', label: isIn ? 'Remarks' : 'Kyun nikala (reason)', type: 'textarea', required: !isIn }
+    ].concat(isIn ? [{ name: 'Photo', label: 'Challan / maal ki photo', type: 'file', required: true, wide: true,
+      stamp: v => { const it = find(v.ItemID); return ['STORE IN · ' + (it ? it.name : ''), (v.Qty || '') + ' ' + (it ? it.unit : '') + (v.Source ? ' · ' + v.Source : '')]; } }] : []),
+    validate: v => { const it = find(v.ItemID); return !isIn && it && v.Qty > it.stock ? 'Store mein sirf ' + it.stock + ' ' + it.unit + ' hai' : null; },
+    buttons: [{ label: 'Save', primary: true }],
+    onSubmit: async (v, b, rk) => { await api('storeTxn', { record: Object.assign({ Type: type }, v), requestKey: rk }); toast(isIn ? 'Stock IN ho gaya' : 'Stock OUT ho gaya'); done(); }
+  });
+}
+VIEWS.store = async page => {
+  const entry = canEntry(), reload = () => VIEWS.store(page);
+  page.innerHTML = skeleton(5);
+  let r;
+  try { r = await api('store', SF); } catch (e) { page.innerHTML = errorBox(e.message); $('[data-retry]', page).onclick = reload; return; }
+  if (location.hash.slice(1) !== 'store') return;
+  const low = r.items.filter(i => i.low);
+  page.innerHTML = `
+    <div class="toolbar"><b>Site store</b><span class="spacer"></span>${entry ? `<button class="btn btn-ghost" id="sItem" type="button">${ic('plus')}Item</button><button class="btn btn-ghost" id="sOut" type="button">Maal nikla (OUT)</button><button class="btn btn-primary" id="sIn" type="button">${ic('plus')}Maal aaya (IN)</button>` : ''}</div>
+    ${low.length ? `<div class="banner bad">${ic('alert')}Kam stock: ${low.map(i => esc(i.name) + ' (' + i.stock + ' ' + esc(i.unit) + ')').join(', ')}</div>` : ''}
+    <div class="card"><div class="card-head"><h3>Stock</h3></div><div id="sItems"></div></div>
+    <div class="card"><div class="card-head"><h3>IN / OUT ledger</h3><button class="btn btn-ghost" id="sCsv" type="button">${ic('download')}CSV</button></div>
+      <div class="toolbar"><select class="input sm" id="sfI">${optHtml(r.items.map(i => ({ v: i.id, l: i.name })), SF.item, 'Item: All')}</select>
+        <label class="date-f">From<input class="input sm" type="date" id="sfF" value="${esc(SF.from)}"></label><label class="date-f">To<input class="input sm" type="date" id="sfT" value="${esc(SF.to)}"></label></div>
+      <div id="sTx"></div></div>`;
+  const iActs = entry ? x => [{ label: 'Edit', fn: y => storeItemForm(y, reload) }].concat(S.me.isSystem && !(x.inQty || x.outQty) ? [{ label: 'Delete', danger: true, fn: y => removeRow('deleteStoreItem', { id: y.id }, 'Delete item ' + y.name + '?', reload) }] : []) : null;
+  const ih = $('#sItems', page);
+  ih.innerHTML = r.items.length ? tableHtml([
+    { k: 'name', label: 'Item', html: v => `<b>${esc(v)}</b>` }, { k: 'unit', label: 'Unit' },
+    { k: 'opening', label: 'Opening', num: true }, { k: 'inQty', label: 'IN', num: true }, { k: 'outQty', label: 'OUT', num: true },
+    { k: 'stock', label: 'Abhi stock', num: true, html: (v, x) => `<b class="${x.low ? 'txt-bad' : ''}">${esc(v)}</b>` },
+    { k: 'min', label: 'Alert at', num: true, html: v => (v ? esc(v) : '—') }
+  ], r.items, iActs) : emptyBox('Store khali hai', entry ? '"+ Item" se Cement, Sariya jaise items aur unka opening stock daalo.' : 'Abhi koi item nahi.', 'warehouse');
+  bindActs(ih, r.items, iActs);
+  const tActs = r.txns.some(x => x.canDelete) ? x => (x.canDelete ? [{ label: 'Delete', danger: true, fn: y => removeRow('deleteStoreTxn', { id: y.id }, 'Delete entry ' + y.id + '?', reload) }] : []) : null;
+  const th = $('#sTx', page);
+  th.innerHTML = r.txns.length ? tableHtml([
+    { k: 'date', label: 'Date', html: (v, x) => `<b>${esc(fmtDate(v))}</b><small class="sub">${esc(x.by)}</small>` },
+    { k: 'item', label: 'Item' },
+    { k: 'type', label: 'IN / OUT', html: v => `<span class="badge ${v === 'IN' ? 'ok' : 'info'}">${esc(v)}</span>` },
+    { k: 'qty', label: 'Qty', num: true, html: (v, x) => `<b>${x.type === 'IN' ? '+' : '−'}${esc(v)}</b> ${esc(x.unit)}` },
+    { k: 'source', label: 'Kahan se / kahan', wrap: true, html: (v, x) => (x.type === 'IN' ? esc(v) : esc(x.location || '—')) + (x.refType === 'DailyWork' ? `<small class="sub">Daily work ${esc(x.refId)}: ${esc(x.remarks)}</small>` : (x.remarks ? `<small class="sub">${esc(x.remarks)}</small>` : '')) },
+    { k: 'photo', label: 'Photo', html: v => linkChip(v, 'Challan') || '—' }
+  ], r.txns, tActs) : '<p class="muted">Is filter mein koi entry nahi.</p>';
+  bindActs(th, r.txns, tActs);
+  const need = fn => () => (r.items.length ? fn() : toast('Pehle "+ Item" se item add karo', false));
+  const bI = $('#sItem', page); if (bI) bI.onclick = () => storeItemForm(null, reload);
+  const bIn = $('#sIn', page); if (bIn) bIn.onclick = need(() => storeTxnForm('IN', r.items, reload));
+  const bOut = $('#sOut', page); if (bOut) bOut.onclick = need(() => storeTxnForm('OUT', r.items, reload));
+  [['sfI', 'item'], ['sfF', 'from'], ['sfT', 'to']].forEach(p => { $('#' + p[0], page).onchange = e => { SF[p[1]] = e.target.value; reload(); }; });
+  $('#sCsv', page).onclick = () => exportCSV('store_ledger', ['Date', 'Item', 'Type', 'Qty', 'Unit', 'From (IN)', 'Location (OUT)', 'Reference', 'Remarks', 'Entered by', 'Photo'],
+    r.txns.map(x => [x.date, x.item, x.type, x.qty, x.unit, x.source, x.location, x.refType === 'DailyWork' ? x.refId : '', x.remarks, x.by, x.photo]));
+};
+
+const WF = { location: '', from: '', to: '' };
+async function workForm(done) {
+  let st;
+  try { st = await api('store', {}); } catch (e) { return toast(e.message, false); }
+  const items = st.items;
+  formModal({
+    title: 'Aaj ka kaam', values: { WorkDate: today() }, draftKey: 'dailyWork',
+    fields: [
+      { name: 'WorkDate', label: 'Date', type: 'date', required: true, maxToday: true },
+      { name: 'LocationID', label: 'Location', type: 'select', options: locOpts(), required: S.locations.length > 0 },
+      { name: 'Title', label: 'Kya kaam hua', required: true, max: 150, wide: true, hint: 'Jaise: Boundary wall brickwork, Column casting, Plaster' },
+      { name: 'Qty', label: 'Kitna hua', type: 'number' },
+      { name: 'Unit', label: 'Unit', type: 'select', options: cfgVals('Unit'), placeholder: 'Unit' },
+      { name: 'Mistri', label: 'Mistri (ginti)', type: 'number' },
+      { name: 'Beldar', label: 'Beldar / helper (ginti)', type: 'number' },
+      { name: 'PackageID', label: 'Work Package', type: 'select', options: S.packages.map(p => ({ v: p.id, l: p.name })), placeholder: 'Optional' },
+      { name: 'Description', label: 'Detail', type: 'textarea' },
+      { name: 'Materials', label: 'Material laga (store se apne aap minus hoga)', type: 'rows', options: () => stockOpts(items), placeholder: 'Item chuno', addLabel: 'Material', hint: items.length ? '' : 'Store mein abhi koi item nahi — pehle Store tab mein item add karo.' },
+      { name: 'Photos', label: 'Kaam ki photos (1 to 5)', type: 'files', camera: true, required: true, maxFiles: 5, wide: true,
+        stamp: v => ['DAILY WORK · ' + (v.Title || ''), (v.Qty !== '' && v.Qty != null ? v.Qty + ' ' + (v.Unit || '') + ' · ' : '') + locName(v.LocationID)] }
+    ],
+    validate: v => {
+      const sum = {};
+      for (const m of v.Materials) {
+        if (!m.itemId) return 'Material ka item chuno';
+        if (!(m.qty > 0)) return 'Material ki quantity daalo';
+        sum[m.itemId] = (sum[m.itemId] || 0) + m.qty;
+      }
+      for (const id in sum) { const it = items.find(i => i.id === id); if (it && sum[id] > it.stock) return it.name + ': store mein sirf ' + it.stock + ' ' + it.unit + ' hai'; }
+      return null;
+    },
+    buttons: [{ label: 'Save', primary: true }],
+    onSubmit: async (v, b, rk) => { await api('saveDailyWork', { record: v, requestKey: rk }); toast('Aaj ka kaam save ho gaya'); done(); }
+  });
+}
+VIEWS.work = async page => {
+  const entry = canEntry(), reload = () => VIEWS.work(page);
+  page.innerHTML = skeleton(4);
+  let r;
+  try { r = await api('dailyWork', WF); } catch (e) { page.innerHTML = errorBox(e.message); $('[data-retry]', page).onclick = reload; return; }
+  if (location.hash.slice(1) !== 'work') return;
+  const card = (w, i) => `<div class="card dw">
+      <div class="dw-head"><span><b>${esc(fmtDate(w.date))}</b> · ${esc(w.location || '—')}${w.package ? ' · ' + esc(w.package) : ''}</span>${w.canDelete ? `<button class="btn-link danger" type="button" data-del="${i}">Delete</button>` : ''}</div>
+      <h3>${esc(w.title)}${w.qty !== '' ? ` <span class="badge info">${esc(w.qty)} ${esc(w.unit)}</span>` : ''}</h3>
+      ${w.description ? `<p class="muted dw-desc">${esc(w.description)}</p>` : ''}
+      <div class="dw-meta">${w.mistri || w.beldar ? `<span>${ic('users')}Mistri ${w.mistri} · Beldar ${w.beldar}</span>` : ''}<span class="muted">by ${esc(w.by)}</span></div>
+      ${w.materials.length ? `<div class="dw-chips">${w.materials.map(m => `<span class="mat-chip">${esc(m.name)}: ${esc(m.qty)} ${esc(m.unit)}</span>`).join('')}</div>` : ''}
+      ${w.photos.length ? `<div class="dw-chips">${w.photos.map((u, j) => linkChip(u, 'Photo ' + (j + 1))).join('')}</div>` : ''}
+    </div>`;
+  page.innerHTML = `
+    <div class="toolbar"><select class="input sm" id="wfL">${optHtml(locOpts(), WF.location, 'Location: All')}</select>
+      <label class="date-f">From<input class="input sm" type="date" id="wfF" value="${esc(WF.from)}"></label><label class="date-f">To<input class="input sm" type="date" id="wfT" value="${esc(WF.to)}"></label>
+      <span class="spacer"></span><button class="btn btn-ghost" id="wfCsv" type="button">${ic('download')}CSV</button>${entry ? `<button class="btn btn-primary" id="wfAdd" type="button">${ic('plus')}Aaj ka kaam</button>` : ''}</div>
+    <div class="dw-list">${r.rows.length ? r.rows.map(card).join('') : emptyBox('Koi entry nahi', entry ? '"+ Aaj ka kaam" se roz ka kaam, material aur photos daalo.' : 'Abhi koi kaam record nahi hua.', 'clipboard')}</div>`;
+  $$('[data-del]', page).forEach(b => { b.onclick = () => { const w = r.rows[+b.dataset.del]; removeRow('deleteDailyWork', { id: w.id }, 'Delete ' + w.id + '? Iska material store mein wapas jud jaayega.', reload); }; });
+  const add = $('#wfAdd', page); if (add) add.onclick = () => workForm(reload);
+  [['wfL', 'location'], ['wfF', 'from'], ['wfT', 'to']].forEach(p => { $('#' + p[0], page).onchange = e => { WF[p[1]] = e.target.value; reload(); }; });
+  $('#wfCsv', page).onclick = () => exportCSV('daily_work', ['Date', 'Location', 'Work package', 'Work done', 'Qty', 'Unit', 'Mistri', 'Beldar', 'Materials', 'Detail', 'Entered by', 'Photos'],
+    r.rows.map(w => [w.date, w.location, w.package, w.title, w.qty, w.unit, w.mistri, w.beldar, w.materials.map(m => m.name + ' ' + m.qty + ' ' + m.unit).join('; '), w.description, w.by, w.photos.join(' ')]));
+};
+
+const XF = { from: '', to: '' };
+function scrapForm(done) {
+  formModal({
+    title: 'Scrap sale', values: { SaleDate: today() }, draftKey: 'scrap',
+    fields: [
+      { name: 'SaleDate', label: 'Date', type: 'date', required: true, maxToday: true },
+      { name: 'Material', label: 'Kya scrap becha', required: true, max: 100, hint: 'Jaise: Sariya ke tukde, Khali cement bag, Lakdi' },
+      { name: 'Qty', label: 'Quantity', type: 'number', required: true, positive: true },
+      { name: 'Unit', label: 'Unit', type: 'select', required: true, options: cfgVals('Unit') },
+      { name: 'Rate', label: 'Rate (per unit)', type: 'number', required: true, positive: true },
+      { name: 'amt', type: 'info', compute: v => 'Amount: ' + money((Number(v.Qty) || 0) * (Number(v.Rate) || 0)) + ' — ye PM wallet ke "Mila" mein judega' },
+      { name: 'Buyer', label: 'Kisko becha (kabadi)', required: true, max: 100 },
+      { name: 'Mode', label: 'Paisa kaise mila', type: 'select', required: true, options: cfgVals('PaymentMode') },
+      { name: 'Slip', label: 'Slip / kanta parchi photo', type: 'file', required: true, wide: true,
+        stamp: v => ['SCRAP · ' + (v.Material || ''), (v.Qty || '') + ' ' + (v.Unit || '') + ' × ' + (v.Rate || '') + (v.Buyer ? ' · ' + v.Buyer : '')] },
+      { name: 'Remarks', label: 'Remarks', type: 'textarea' }
+    ],
+    buttons: [{ label: 'Save', primary: true }],
+    onSubmit: async (v, b, rk) => { await api('saveScrap', { record: v, requestKey: rk }); toast('Scrap sale saved — wallet mein jud gaya'); done(); }
+  });
+}
+VIEWS.scrap = async page => {
+  const entry = canEntry(), reload = () => VIEWS.scrap(page);
+  page.innerHTML = skeleton(4);
+  let r;
+  try { r = await api('scrap', XF); } catch (e) { page.innerHTML = errorBox(e.message); $('[data-retry]', page).onclick = reload; return; }
+  if (location.hash.slice(1) !== 'scrap') return;
+  page.innerHTML = `
+    <div class="toolbar"><label class="date-f">From<input class="input sm" type="date" id="xfF" value="${esc(XF.from)}"></label><label class="date-f">To<input class="input sm" type="date" id="xfT" value="${esc(XF.to)}"></label>
+      <span class="spacer"></span><button class="btn btn-ghost" id="xfCsv" type="button">${ic('download')}CSV</button>${entry ? `<button class="btn btn-primary" id="xfAdd" type="button">${ic('plus')}Scrap sale</button>` : ''}</div>
+    <div class="kpis"><div class="kpi"><span class="kpi-ic">${ic('recycle')}</span><div class="k-label">Scrap se kamaai</div><div class="k-value">${money(r.total)}</div><div class="k-sub">${r.rows.length} entries</div></div></div>
+    <div class="card"><div id="xRows"></div></div>`;
+  const acts = r.rows.some(x => x.canDelete) ? x => (x.canDelete ? [{ label: 'Delete', danger: true, fn: y => removeRow('deleteScrap', { id: y.id }, 'Delete ' + y.id + '? Wallet se bhi ' + money(y.amount) + ' hat jaayega.', reload) }] : []) : null;
+  const h = $('#xRows', page);
+  h.innerHTML = r.rows.length ? tableHtml([
+    { k: 'date', label: 'Date', html: (v, x) => `<b>${esc(fmtDate(v))}</b><small class="sub">${esc(x.by)}</small>` },
+    { k: 'material', label: 'Material', wrap: true, html: (v, x) => esc(v) + (x.remarks ? `<small class="sub">${esc(x.remarks)}</small>` : '') },
+    { k: 'qty', label: 'Qty', num: true, html: (v, x) => esc(v) + ' ' + esc(x.unit) },
+    { k: 'rate', label: 'Rate', num: true, html: v => money(v) },
+    { k: 'amount', label: 'Amount', num: true, html: v => `<b>${money(v)}</b>` },
+    { k: 'buyer', label: 'Kisko / kaise', html: (v, x) => esc(v) + `<small class="sub">${esc(x.mode)}</small>` },
+    { k: 'slip', label: 'Slip', html: v => linkChip(v, 'Slip') || '—' }
+  ], r.rows, acts) : emptyBox('Abhi koi scrap sale nahi', entry ? '"+ Scrap sale" se entry daalo.' : '', 'recycle');
+  bindActs(h, r.rows, acts);
+  const add = $('#xfAdd', page); if (add) add.onclick = () => scrapForm(reload);
+  [['xfF', 'from'], ['xfT', 'to']].forEach(p => { $('#' + p[0], page).onchange = e => { XF[p[1]] = e.target.value; reload(); }; });
+  $('#xfCsv', page).onclick = () => exportCSV('scrap_sales', ['Date', 'Material', 'Qty', 'Unit', 'Rate', 'Amount', 'Buyer', 'Mode', 'Remarks', 'Entered by', 'Slip'],
+    r.rows.map(x => [x.date, x.material, x.qty, x.unit, x.rate, x.amount, x.buyer, x.mode, x.remarks, x.by, x.slip]));
 };
 
 /* ---------------- Parties ---------------- */
