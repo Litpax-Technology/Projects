@@ -567,3 +567,18 @@ body { background: radial-gradient(1200px 500px at 70% -10%, rgba(124,108,255,.0
 .cam-thumb button { position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(0,0,0,.65); color: #fff; font-size: 15px; line-height: 1; cursor: pointer; }
 .cam video, .cam img { width: 100%; max-height: 62vh; object-fit: contain; background: #000; border-radius: 12px; display: block; }
 .cam-modal .modal-foot { flex-wrap: wrap; }
+
+/* Repeater rows (material + qty) */
+.rows { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.row-item { display: grid; grid-template-columns: 1fr 110px auto; gap: 8px; align-items: center; }
+/* Daily work feed */
+.dw-list { display: grid; gap: 14px; }
+.dw-list .card { margin: 0; }
+.dw-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; margin-bottom: 6px; }
+.dw h3 { margin: 2px 0 6px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dw-desc { margin: 0 0 6px; white-space: pre-line; }
+.dw-meta { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; font-size: 13px; margin: 6px 0; }
+.dw-meta .ic { width: 15px; height: 15px; vertical-align: -3px; margin-right: 4px; }
+.dw-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.mat-chip { display: inline-flex; padding: 4px 11px; border-radius: 20px; font-size: 12.5px; font-weight: 600; background: #f1f2f8; color: var(--text); border: 1px solid var(--border); }
+.txt-bad { color: var(--bad); }
