@@ -1279,15 +1279,8 @@ async function workForm(done) {
       { name: 'WorkDate', label: 'Date', type: 'date', required: true, maxToday: true },
       { name: 'LocationID', label: 'Location', type: 'select', options: locOpts(), required: S.locations.length > 0 },
       { name: 'Title', label: 'Work done', required: true, max: 150, wide: true, hint: 'e.g. Boundary wall brickwork, Column casting, Plaster' },
-      { name: 'Qty', label: 'Quantity done', type: 'number' },
-      { name: 'Unit', label: 'Unit', type: 'select', options: cfgVals('Unit'), placeholder: 'Unit' },
-      { name: 'Mistri', label: 'Masons (count)', type: 'number' },
-      { name: 'Beldar', label: 'Helpers (count)', type: 'number' },
-      { name: 'PackageID', label: 'Work Package', type: 'select', options: S.packages.map(p => ({ v: p.id, l: p.name })), placeholder: 'Optional' },
-      { name: 'Description', label: 'Detail', type: 'textarea' },
+      { name: 'Description', label: 'Description', type: 'textarea', wide: true },
       { name: 'Materials', label: 'Material used (auto-deducted from store)', type: 'rows', options: () => stockOpts(items), placeholder: 'Select item', addLabel: 'Material', hint: items.length ? '' : 'No items in the store yet — add items in the Store tab first.' },
-      { name: 'Photos', label: 'Work photos (1 to 5)', type: 'files', camera: true, required: true, maxFiles: 5, wide: true,
-        stamp: v => ['DAILY WORK · ' + (v.Title || ''), (v.Qty !== '' && v.Qty != null ? v.Qty + ' ' + (v.Unit || '') + ' · ' : '') + locName(v.LocationID)] }
     ],
     validate: v => {
       const sum = {};
@@ -1310,23 +1303,22 @@ VIEWS.work = async page => {
   try { r = await api('dailyWork', WF); } catch (e) { page.innerHTML = errorBox(e.message); $('[data-retry]', page).onclick = reload; return; }
   if (location.hash.slice(1) !== 'work') return;
   const card = (w, i) => `<div class="card dw">
-      <div class="dw-head"><span><b>${esc(fmtDate(w.date))}</b> · ${esc(w.location || '—')}${w.package ? ' · ' + esc(w.package) : ''}</span>${w.canDelete ? `<button class="btn-link danger" type="button" data-del="${i}">Delete</button>` : ''}</div>
-      <h3>${esc(w.title)}${w.qty !== '' ? ` <span class="badge info">${esc(w.qty)} ${esc(w.unit)}</span>` : ''}</h3>
+      <div class="dw-head"><span><b>${esc(fmtDate(w.date))}</b> · ${esc(w.location || '—')}</span>${w.canDelete ? `<button class="btn-link danger" type="button" data-del="${i}">Delete</button>` : ''}</div>
+      <h3>${esc(w.title)}</h3>
       ${w.description ? `<p class="muted dw-desc">${esc(w.description)}</p>` : ''}
-      <div class="dw-meta">${w.mistri || w.beldar ? `<span>${ic('users')}Mistri ${w.mistri} · Beldar ${w.beldar}</span>` : ''}<span class="muted">by ${esc(w.by)}</span></div>
+      <div class="dw-meta"><span class="muted">by ${esc(w.by)}</span></div>
       ${w.materials.length ? `<div class="dw-chips">${w.materials.map(m => `<span class="mat-chip">${esc(m.name)}: ${esc(m.qty)} ${esc(m.unit)}</span>`).join('')}</div>` : ''}
-      ${w.photos.length ? `<div class="dw-chips">${w.photos.map((u, j) => linkChip(u, 'Photo ' + (j + 1))).join('')}</div>` : ''}
     </div>`;
   page.innerHTML = `
     <div class="toolbar"><select class="input sm" id="wfL">${optHtml(locOpts(), WF.location, 'Location: All')}</select>
       <label class="date-f">From<input class="input sm" type="date" id="wfF" value="${esc(WF.from)}"></label><label class="date-f">To<input class="input sm" type="date" id="wfT" value="${esc(WF.to)}"></label>
       <span class="spacer"></span><button class="btn btn-ghost" id="wfCsv" type="button">${ic('download')}CSV</button>${entry ? `<button class="btn btn-primary" id="wfAdd" type="button">${ic('plus')}Daily Work</button>` : ''}</div>
-    <div class="dw-list">${r.rows.length ? r.rows.map(card).join('') : emptyBox('No entries', entry ? 'Use "+ Daily Work" to record the day\'s work, material and photos.' : 'No work recorded yet.', 'clipboard')}</div>`;
+    <div class="dw-list">${r.rows.length ? r.rows.map(card).join('') : emptyBox('No entries', entry ? 'Use "+ Daily Work" to record the day\'s work and material used.' : 'No work recorded yet.', 'clipboard')}</div>`;
   $$('[data-del]', page).forEach(b => { b.onclick = () => { const w = r.rows[+b.dataset.del]; removeRow('deleteDailyWork', { id: w.id }, 'Delete ' + w.id + '? Its material will be added back to the store.', reload); }; });
   const add = $('#wfAdd', page); if (add) add.onclick = () => workForm(reload);
   [['wfL', 'location'], ['wfF', 'from'], ['wfT', 'to']].forEach(p => { $('#' + p[0], page).onchange = e => { WF[p[1]] = e.target.value; reload(); }; });
-  $('#wfCsv', page).onclick = () => exportCSV('daily_work', ['Date', 'Location', 'Work package', 'Work done', 'Qty', 'Unit', 'Mistri', 'Beldar', 'Materials', 'Detail', 'Entered by', 'Photos'],
-    r.rows.map(w => [w.date, w.location, w.package, w.title, w.qty, w.unit, w.mistri, w.beldar, w.materials.map(m => m.name + ' ' + m.qty + ' ' + m.unit).join('; '), w.description, w.by, w.photos.join(' ')]));
+  $('#wfCsv', page).onclick = () => exportCSV('daily_work', ['Date', 'Location', 'Work done', 'Description', 'Materials used', 'Entered by'],
+    r.rows.map(w => [w.date, w.location, w.title, w.description, w.materials.map(m => m.name + ' ' + m.qty + ' ' + m.unit).join('; '), w.by]));
 };
 
 const XF = { from: '', to: '' };
