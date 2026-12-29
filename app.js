@@ -1112,7 +1112,7 @@ function walletExpenseForm(row, done, past) {
     fields: [
       { name: 'ExpenseDate', label: 'Date', type: 'date', required: true, maxToday: true },
       { name: 'PartyID', label: 'Paid To', type: 'select', required: true, party: 'Supplier', placeholder: 'Select party', hint: row && !row.partyId ? 'Entered earlier as: ' + row.paidTo : '' },
-      { name: 'SubCategory', label: 'Item (what was it?)', type: 'select', dependsOn: 'Category', optionsFn: v => allItems(v.Category), placeholder: 'Select item' },
+      { name: 'SubCategory', label: 'Item (what was it?)', type: 'select', dependsOn: 'Category', optionsFn: v => (v.Category ? walletItems(v.Category) : allItems()), placeholder: 'Select item' },
       { name: 'Category', label: 'Category (fills itself)', type: 'select', options: cfgVals('BudgetCategory'), required: true },
       { name: 'LocationID', label: 'Location', type: 'select', options: S.locations.map(l => ({ v: l.LocationID, l: l.DisplayName })), required: S.locations.length > 0 },
       { name: 'Basis', label: 'Paid by', type: 'select', required: true, options: [{ v: 'qty', l: 'Quantity × rate' }, { v: 'lump', l: 'Lump sum (no quantity)' }] },
