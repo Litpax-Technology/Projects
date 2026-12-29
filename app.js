@@ -64,7 +64,7 @@ const ic = n => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="current
 /* ---- Fast data: recent read results are remembered so pages open instantly.
         Any change (save / approve / delete / payment …) clears everything,
         so a page never shows figures from before that change. ---- */
-const READS = { bootstrap: 1, dashboard: 1, list: 1, listApprovals: 1, partyLedger: 1, payables: 1, report: 1, wallet: 1, machines: 1, store: 1, dailyWork: 1, scrap: 1 };
+const READS = { bootstrap: 1, dashboard: 1, list: 1, listApprovals: 1, partyLedger: 1, payables: 1, report: 1, wallet: 1, machines: 1, store: 1, dailyWork: 1, scrap: 1, purchases: 1 };
 const DC = new Map(), DC_TTL = 5 * 60 * 1000;
 let DC_GEN = 0;
 const dcKey = (action, data) => action + '|' + JSON.stringify(data || {});
@@ -208,7 +208,7 @@ function exportCSV(name, headers, rows) {
   document.body.appendChild(a); a.click(); a.remove();
 }
 function badge(v) {
-  const cls = { Approved: 'ok', Paid: 'ok', Completed: 'ok', Rejected: 'bad', Delayed: 'bad', Submitted: 'info', Pending: 'info', 'Partially Paid': 'info', 'Partially Approved': 'info', 'In Progress': 'info', Active: 'info' }[v] || '';
+  const cls = { Approved: 'ok', Paid: 'ok', Completed: 'ok', Rejected: 'bad', Delayed: 'bad', Submitted: 'info', Pending: 'info', 'Partially Paid': 'info', 'Part Paid': 'info', Unpaid: 'bad', 'Partially Approved': 'info', 'In Progress': 'info', Active: 'info' }[v] || '';
   return v ? `<span class="badge ${cls}">${esc(v)}</span>` : '';
 }
 const billChips = links => (links || []).length ? `<span class="bill-chips">${links.map((u, i) => `<a class="bill-chip" href="${esc(u)}" target="_blank" rel="noopener">Bill ${i + 1}</a>`).join('')}</span>` : '<span class="badge bad">No bill attached</span>';
@@ -284,6 +284,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 const NAV = [
   { id: 'dashboard', icon: 'layout-dashboard', label: 'Dashboard', show: () => can('dashboard', 'view') },
   { id: 'wallet', icon: 'hand-coins', label: 'PM Wallet', show: () => can('wallet', 'view') },
+  { id: 'bills', icon: 'receipt', label: 'Material Bills', show: () => can('wallet', 'view') },
   { id: 'machines', icon: 'truck', label: 'Machines', show: () => can('wallet', 'view') },
   { id: 'work', icon: 'clipboard', label: 'Daily Work', show: () => can('wallet', 'view') },
   { id: 'store', icon: 'warehouse', label: 'Store', show: () => can('wallet', 'view') },
@@ -395,15 +396,17 @@ function formModal(o) {
   const requestKey = (draft && draft.rk) || uid();
   const buttons = o.buttons || [{ label: 'Save', primary: true }];
 
-  const rowHtml = (f, r) => `<div class="row-item"><select class="input" data-ri>${optHtml(f.options(), r.itemId || '', f.placeholder || 'Select')}</select>` +
+  const rowHtml = (f, r) => `<div class="row-item${f.rate ? ' rated' : ''}"><select class="input" data-ri>${optHtml(f.options(), r.itemId || '', f.placeholder || 'Select')}</select>` +
     `<input class="input" type="number" step="any" min="0" inputmode="decimal" data-rq placeholder="Qty" value="${esc(r.qty == null ? '' : r.qty)}">` +
-    `<button class="btn btn-ghost sm" type="button" data-rmrow aria-label="Remove row">&times;</button></div>`;
+    (f.rate ? `<input class="input" type="number" step="any" min="0" inputmode="decimal" data-rr placeholder="Rate" value="${esc(r.rate == null ? '' : r.rate)}">` : '') +
+    `<button class="btn btn-ghost sm" type="button" data-rmrow aria-label="Remove row">&times;</button>${f.rate ? '<small class="row-info" data-rinfo></small>' : ''}</div>`;
+  const readRow = r => Object.assign({ itemId: $('[data-ri]', r).value, qty: $('[data-rq]', r).value === '' ? '' : Number($('[data-rq]', r).value) }, $('[data-rr]', r) ? { rate: $('[data-rr]', r).value === '' ? '' : Number($('[data-rr]', r).value) } : {});
   const fieldHtml = f => {
     const v = vals[f.name] == null ? '' : vals[f.name];
     const lbl = `<span class="lbl">${esc(f.label)}${f.required ? ' <span class="req">*</span>' : ''}</span>`;
     if (f.type === 'info') return `<div class="field wide" data-f="${f.name}"><div class="info-line" data-info="${f.name}"></div></div>`;
     if (f.type === 'rows') return `<div class="field wide" data-f="${f.name}">${lbl}<div class="rows" data-rows="${f.name}">${(Array.isArray(v) && v.length ? v : [{}]).map(r => rowHtml(f, r)).join('')}</div>` +
-      `<button class="btn btn-ghost sm" type="button" data-addrow="${f.name}">${ic('plus')}${esc(f.addLabel || 'Add row')}</button>${f.hint ? `<small class="muted">${esc(f.hint)}</small>` : ''}</div>`;
+      `<button class="btn btn-ghost sm" type="button" data-addrow="${f.name}">${ic('plus')}${esc(f.addLabel || 'Add row')}</button>${f.addItem ? `<button class="btn-link" type="button" data-newitem="${f.name}">+ New item</button>` : ''}${f.hint ? `<small class="muted">${esc(f.hint)}</small>` : ''}</div>`;
     if (f.type === 'checkbox') return `<label class="field check ${f.wide ? 'wide' : ''}" data-f="${f.name}"><input type="checkbox" name="${f.name}" ${v === true || v === 'TRUE' ? 'checked' : ''}>${lbl}</label>`;
     let inp;
     if (f.type === 'select') inp = `<select class="input" name="${f.name}">${optHtml(f.party ? partyOpts(f.party) : (f.optionsFn ? f.optionsFn(vals) : f.options), v, f.placeholder)}</select>` +
@@ -433,8 +436,8 @@ function formModal(o) {
     o.fields.forEach(f => {
       if (f.type === 'info') return;
       if (f.type === 'rows') {
-        out[f.name] = $$(`[data-rows="${f.name}"] .row-item`, form).map(r => ({ itemId: $('[data-ri]', r).value, qty: $('[data-rq]', r).value === '' ? '' : Number($('[data-rq]', r).value) }))
-          .filter(x => x.itemId || x.qty !== '');
+        out[f.name] = $$(`[data-rows="${f.name}"] .row-item`, form).map(readRow)
+          .filter(x => x.itemId || x.qty !== '' || (x.rate !== undefined && x.rate !== ''));
         return;
       }
       const el = form.elements[f.name];
@@ -465,11 +468,12 @@ function formModal(o) {
       const wrap = $(`[data-f="${f.name}"]`, form);
       if (f.showIf) wrap.classList.toggle('hidden', !f.showIf(v));
       if (f.type === 'info') $('[data-info]', wrap).textContent = f.compute(v);
+      if (f.rowInfo) $$('.row-item', wrap).forEach(r => { $('[data-rinfo]', r).textContent = f.rowInfo(readRow(r)); });
     });
     if (dKey && changed) { try { localStorage.setItem(dKey, JSON.stringify({ v: v, rk: requestKey })); } catch (e) {} }
   };
-  form.addEventListener('input', e => sync(e.target.name));
-  form.addEventListener('change', e => sync(e.target.name));
+  form.addEventListener('input', e => sync(e.target.name || '_rows'));
+  form.addEventListener('change', e => sync(e.target.name || '_rows'));
   form.addEventListener('submit', e => e.preventDefault());
   const cam = {};                                   // photos taken with the in-app camera, per field
   const drawThumbs = name => {
@@ -485,7 +489,18 @@ function formModal(o) {
       return quickPartyForm(pf.party, p => { form.elements[pf.name].innerHTML = optHtml(partyOpts(pf.party), p.id, pf.placeholder); sync(pf.name); });
     }
     const rr = e.target.closest('[data-rmrow]');
-    if (rr) { rr.closest('.row-item').remove(); return; }
+    if (rr) { rr.closest('.row-item').remove(); sync('_rows'); return; }
+    const ni = e.target.closest('[data-newitem]');
+    if (ni) {
+      const rf = o.fields.find(x => x.name === ni.dataset.newitem);
+      return rf.addItem(id => {                       // new item → goes into the first empty row
+        const host = $(`[data-rows="${rf.name}"]`, form);
+        $$('[data-ri]', host).forEach(s => { s.innerHTML = optHtml(rf.options(), s.value, rf.placeholder); });
+        let s = $$('[data-ri]', host).find(x => !x.value);
+        if (!s) { host.insertAdjacentHTML('beforeend', rowHtml(rf, {})); s = $$('[data-ri]', host).pop(); }
+        s.value = id; sync('_rows');
+      });
+    }
     const rm = e.target.closest('[data-rm]');
     if (rm) { const p = rm.dataset.rm.split('|'); cam[p[0]].splice(+p[1], 1); return drawThumbs(p[0]); }
     const b = e.target.closest('[data-cam]'); if (!b) return;
@@ -692,7 +707,7 @@ function renderDash(page, d, quiet) {
           </div>
         </div>
         <div class="kpis">
-          ${kpi('hand-coins', 'Payables outstanding', d.payable, 'Approved bills not yet paid', can('parties', 'view') ? 'parties' : '', 'money')}
+          ${kpi('hand-coins', 'Payables outstanding', d.payable, 'Bills and material not yet paid', can('parties', 'view') ? 'parties' : '', 'money')}
           ${kpi('banknote', 'Advances with parties', d.advances, 'Not yet adjusted against bills', can('parties', 'view') ? 'parties' : '', 'money')}
           ${kApprovals}${kPackages}
         </div>
@@ -870,7 +885,7 @@ function expenseForm(row, done) {
   });
 }
 VIEWS.expenses = page => {
-  const editable = r => (r.ApprovalStatus === 'Draft' || r.ApprovalStatus === 'Rejected') && can('expenses', 'edit') && r.Source !== 'Wallet';
+  const editable = r => (r.ApprovalStatus === 'Draft' || r.ApprovalStatus === 'Rejected') && can('expenses', 'edit') && r.Source !== 'Wallet' && !r.PurchaseID;
   const lv = listView(page, {
     entity: 'expenses', dates: true, canExport: can('expenses', 'export'), addLabel: 'New Expense', onAdd: can('expenses', 'create') ? () => expenseForm(null, () => lv.reload()) : null,
     filters: [{ k: 'ApprovalStatus', label: 'Approval', options: ['Draft', 'Submitted', 'Approved', 'Rejected'] }, { k: 'PaymentStatus', label: 'Payment', options: ['Unpaid', 'Partially Paid', 'Paid'] }, { k: 'Category', label: 'Category', options: cfgVals('BudgetCategory') }],
@@ -879,7 +894,8 @@ VIEWS.expenses = page => {
       { k: 'ExpenseDate', label: 'Date', csvOnly: true },
       { k: 'Category', label: 'Category', html: (v, r) => esc(v) + (r.SubCategory ? `<small class="sub">${esc(r.SubCategory)}</small>` : '') },
       { k: 'SubCategory', label: 'Sub-category', csvOnly: true },
-      { k: 'Description', label: 'Description', wrap: true, html: (v, r) => esc(v) + `<small class="sub">Entered by ${esc(userName(r.EnteredBy))}</small>` },
+      { k: 'Description', label: 'Description', wrap: true, html: (v, r) => esc(v) + qtyLine(r.Qty, r.Unit, r.Rate) + `<small class="sub">Entered by ${esc(userName(r.EnteredBy))}</small>` },
+      { k: 'Qty', label: 'Qty', csvOnly: true }, { k: 'Unit', label: 'Unit', csvOnly: true }, { k: 'Rate', label: 'Rate', csvOnly: true }, { k: 'PurchaseID', label: 'Material Bill', csvOnly: true },
       { k: 'PartyName', label: 'Party', html: (v, r) => esc(v || '—') + (r.InvoiceNo ? `<small class="sub">Invoice ${esc(r.InvoiceNo)}</small>` : '') },
       { k: 'InvoiceNo', label: 'Invoice No.', csvOnly: true },
       { k: 'TotalAmount', label: 'Total', num: true, html: v => money(v) }, { k: 'PaidAmount', label: 'Paid', num: true, html: v => money(v) },
@@ -906,6 +922,12 @@ VIEWS.expenses = page => {
   });
 };
 
+/* ---- Qty × rate shown the same way everywhere ---- */
+const qtyLine = (q, u, r) => (Number(q) > 0 && Number(r) > 0 ? `<small class="sub" style="display:block"><b>${esc(q)} ${esc(u)} × ${money(r)}</b></small>` : '');
+const billLines = b => `<div class="bl">${b.lines.map(l => `<div class="bl-row"><span>${esc(l.name)}<small>${esc(l.qty)} ${esc(l.unit)} × ${money(l.rate)}${Number(l.last) > 0 && Number(l.rate) !== Number(l.last) ? ` <i class="${l.rate > l.last ? 'up' : 'down'}">${l.rate > l.last ? '▲' : '▼'} last ${money(l.last)}</i>` : ''}</small></span><b>${money(l.amount)}</b></div>`).join('')}
+  ${b.tax ? `<div class="bl-row"><span>GST</span><b>${money(b.tax)}</b></div>` : ''}${b.other ? `<div class="bl-row"><span>Transport / loading</span><b>${money(b.other)}</b></div>` : ''}
+  <div class="bl-row tot"><span>Bill total</span><b>${money(b.total)}</b></div></div>`;
+
 /* ---------------- Approvals ---------------- */
 VIEWS.approvals = async page => {
   page.innerHTML = skeleton(4);
@@ -915,7 +937,7 @@ VIEWS.approvals = async page => {
   if (!r.rows.length) { page.innerHTML = emptyBox('Nothing is waiting for approval', 'New requests will appear here.', 'circle-check-big'); return; }
   page.innerHTML = r.rows.map((a, i) => `<div class="card ap-card fade-in">
       <div class="ap-main"><b>${esc(a.title)}</b> <span class="badge info">${esc(a.type === 'Expense' ? (a.source === 'Wallet' ? 'PM Wallet · ' : '') + a.entityId : (a.type === 'FundRequest' ? 'Fund Request · ' + a.entityId : 'Budget'))}</span>
-        <div>${esc(a.detail)}</div>
+        ${a.bill ? billLines(a.bill) + `<div class="muted">${a.bill.id}${a.bill.paidOther > 0 ? ' · Paid earlier ' + money(a.bill.paidOther) : ''} · This payment <b>${money(a.amount)}</b>${a.bill.balance > 0 ? ' · Still to pay ' + money(a.bill.balance) : ' · Bill fully paid'}</div>` : `<div>${esc(a.detail)}${qtyLine(a.qty, a.unit, a.rate)}</div>`}
         <div class="muted">${esc(fmtDate(a.date))}${a.party ? ' · ' + esc(a.party) : ''}${a.invoiceNo ? ' · Invoice ' + esc(a.invoiceNo) : ''} · Requested by ${esc(a.requestedBy)}</div>
         ${a.type === 'BudgetRevision' ? `<div class="muted">Budget: ${money(a.oldAmount)} → ${money(a.newAmount)}</div>` : ''}
         ${a.type === 'Expense' ? billChips(a.billLinks || (a.billLink ? [a.billLink] : [])) : ''}</div>
@@ -954,22 +976,128 @@ VIEWS.approvals = async page => {
 let walletPick = '';
 const walletItems = cat => (S.cfg.SubCategory || []).filter(s => !s.parent || s.parent === cat).map(s => s.value);
 const accField = name => ({ name: name, label: 'Paid from account', type: 'select', options: cfgVals('Account'), placeholder: 'Own money (not from these accounts)', wide: true });
+const expAmt = v => (v.Basis === 'qty' ? Math.round((Number(v.Qty) || 0) * (Number(v.Rate) || 0) * 100) / 100 : Number(v.Amount) || 0);
+const isPM = () => !S.me.isSystem && S.walletUsers.some(u => u.id === S.me.userId);
+const canPayDirect = () => S.me.isSystem || (can('payments', 'create') && can('expenses', 'approve'));
+
+/* ---------------- Material bills: what came, qty, rate, how much is paid ---------------- */
+async function billForm(b, done) {
+  let st;
+  try { st = await api('store', {}); } catch (e) { return toast(e.message, false); }
+  const items = st.items, find = id => items.find(i => i.id === id), n = x => Number(x) || 0, pm = isPM();
+  const amt = r => Math.round(n(r.qty) * n(r.rate) * 100) / 100;
+  const total = v => Math.round(((v.Lines || []).reduce((a, r) => a + amt(r), 0) + n(v.TaxAmount) + n(v.OtherAmount)) * 100) / 100;
+  const paidOf = v => (!pm || v.PayType === 'later' ? 0 : (v.PayType === 'part' ? n(v.PayNow) : total(v)));
+  formModal({
+    title: b ? 'Edit Material Bill ' + b.id : 'New Material Bill', editing: !!b, draftKey: 'materialBill',
+    values: b ? { PurchaseDate: b.date, PartyID: b.partyId, InvoiceNo: b.invoiceNo, LocationID: b.locationId, Lines: b.lines.map(l => ({ itemId: l.id, qty: l.qty, rate: l.rate })), TaxAmount: b.tax || '', OtherAmount: b.other || '',
+      PayType: b.paid <= 0 ? 'later' : (b.balance > 0 ? 'part' : 'full'), PayNow: b.paid || '', Photos: b.photos, Remarks: b.remarks } : { PurchaseDate: today(), PayType: '' },
+    fields: [
+      { name: 'PurchaseDate', label: 'Date', type: 'date', required: true, maxToday: true },
+      { name: 'PartyID', label: 'Supplier', type: 'select', required: true, party: 'Supplier', placeholder: 'Select supplier' },
+      { name: 'InvoiceNo', label: 'Bill / challan no.', max: 60 },
+      { name: 'LocationID', label: 'For location', type: 'select', options: S.locations.map(l => ({ v: l.LocationID, l: l.DisplayName })), required: S.locations.length > 0 },
+      { name: 'Lines', label: 'Material, quantity and rate', required: true, type: 'rows', rate: true, options: () => items.map(i => ({ v: i.id, l: i.name + ' (' + i.unit + ')' })), placeholder: 'Select material', addLabel: 'Material',
+        addItem: cb => storeItemForm(null, (id, x) => { items.push({ id: id, name: x.Name, unit: x.Unit, stock: n(x.OpeningQty), lastRate: '' }); cb(id); }),
+        rowInfo: r => { const it = find(r.itemId); return it ? n(r.qty) + ' ' + it.unit + ' × ' + money(n(r.rate)) + ' = ' + money(amt(r)) + (n(it.lastRate) ? ' · Last rate ' + money(it.lastRate) : '') : ''; } },
+      { name: 'TaxAmount', label: 'GST amount', type: 'number' },
+      { name: 'OtherAmount', label: 'Transport / loading', type: 'number' }
+    ].concat(pm ? [
+      { name: 'PayType', label: 'Payment', type: 'select', required: true, options: [{ v: 'full', l: 'Full amount paid now' }, { v: 'part', l: 'Part paid now' }, { v: 'later', l: 'Not paid yet (credit)' }] },
+      { name: 'PayNow', label: 'Amount paid now', type: 'number', required: true, positive: true, showIf: v => v.PayType === 'part' }
+    ] : []).concat([
+      { name: 'tot', type: 'info', compute: v => 'Bill total: ' + money(total(v)) + (pm && v.PayType ? ' · Paid now ' + money(paidOf(v)) + ' · Balance ' + money(total(v) - paidOf(v)) : '') },
+      { name: 'Photos', label: 'Bill / challan photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true, stamp: v => ['MATERIAL · ' + nameOf(S.parties, v.PartyID), (v.InvoiceNo ? 'Bill ' + v.InvoiceNo + ' · ' : '') + money(total(v)), locName(v.LocationID)] },
+      { name: 'Remarks', label: 'Remarks', type: 'textarea' }
+    ]),
+    buttons: [{ label: 'Save', primary: true }],
+    validate: v => {
+      if (!v.Lines.length) return 'Add at least 1 material';
+      for (const r of v.Lines) {
+        if (!r.itemId) return 'Select the material';
+        if (!(r.qty > 0)) return find(r.itemId).name + ': enter the quantity';
+        if (!(r.rate > 0)) return find(r.itemId).name + ': enter the rate';
+      }
+      return v.PayType === 'part' && v.PayNow >= total(v) ? 'Part payment must be less than the bill total ' + money(total(v)) : null;
+    },
+    onSubmit: async (v, btn, rk) => {
+      const pay = paidOf(v);
+      await api('savePurchase', { record: { replaceId: b ? b.id : '', PurchaseDate: v.PurchaseDate, PartyID: v.PartyID, InvoiceNo: v.InvoiceNo, LocationID: v.LocationID, Lines: v.Lines, TaxAmount: v.TaxAmount, OtherAmount: v.OtherAmount, Photos: v.Photos, Remarks: v.Remarks, Pay: pay }, requestKey: rk });
+      toast(pay > 0 ? 'Bill saved, stock added, payment sent for approval' : 'Bill saved and stock added'); done();
+    }
+  });
+}
+function billPayForm(b, done) {
+  const pm = isPM();
+  formModal({
+    title: 'Pay — ' + b.party, values: { date: today(), amount: b.balance },
+    fields: [
+      { name: 'inf', type: 'info', compute: () => b.id + (b.invoiceNo ? ' · Bill ' + b.invoiceNo : '') + ' · ' + b.lines.map(l => l.name + ' ' + l.qty + ' ' + l.unit).join(', ') + ' · Total ' + money(b.total) + ' · Paid ' + money(b.paid) + ' · Balance ' + money(b.balance) },
+      { name: 'date', label: 'Date', type: 'date', required: true, maxToday: true },
+      { name: 'amount', label: 'Amount', type: 'number', required: true, positive: true }
+    ].concat(pm ? [] : [
+      { name: 'mode', label: 'Payment mode', type: 'select', required: true, options: cfgVals('PaymentMode') },
+      { name: 'account', label: 'Paid from account', type: 'select', required: true, options: cfgVals('Account') },
+      { name: 'referenceNo', label: 'Reference / UTR / Cheque No.', max: 80 }
+    ]).concat([{ name: 'photos', label: 'Receipt photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true, stamp: v => ['PAYMENT · ' + b.party, b.id + (v.amount ? ' · ' + money(v.amount) : '')] }]),
+    validate: v => (v.amount > b.balance + 0.005 ? 'Only ' + money(b.balance) + ' is left to pay' : null),
+    buttons: [{ label: pm ? 'Send for approval' : 'Save payment', primary: true }],
+    onSubmit: async (v, btn, rk) => { await api('payPurchase', Object.assign({ id: b.id, requestKey: rk }, v)); toast(pm ? 'Payment sent to the owners for approval' : 'Payment saved'); done(); }
+  });
+}
+let billShow = 'all';
+VIEWS.bills = async page => {
+  const reload = () => VIEWS.bills(page);
+  page.innerHTML = skeleton(5);
+  let r;
+  try { r = await api('purchases'); } catch (e) { page.innerHTML = errorBox(e.message); $('[data-retry]', page).onclick = reload; return; }
+  if (location.hash.slice(1) !== 'bills' || !page.isConnected) return;
+  const rows = r.rows.filter(x => billShow === 'all' || x.balance > 0.005), entry = canEntry();
+  page.innerHTML = `<div class="toolbar"><select class="input sm" id="bShow">${[['all', 'All bills'], ['due', 'Unpaid only']].map(x => `<option value="${x[0]}" ${x[0] === billShow ? 'selected' : ''}>${x[1]}</option>`).join('')}</select>
+      <b>To pay: ${money(r.due)}</b><span class="spacer"></span><button class="btn btn-ghost" id="bCsv" type="button">${ic('download')}CSV</button>${entry ? `<button class="btn btn-primary" id="bAdd" type="button">${ic('plus')}Material Bill</button>` : ''}</div>
+    <div class="card"><div id="bRows"></div></div>`;
+  const view = b => modal(b.id + ' — ' + b.party, `<p class="muted">${esc(fmtDate(b.date))}${b.invoiceNo ? ' · Bill ' + esc(b.invoiceNo) : ''}${b.location ? ' · ' + esc(b.location) : ''} · Entered by ${esc(b.by)}</p>${billLines(b)}
+    <h3 class="bl-h">Payments</h3>${b.payments.length ? b.payments.map(p => `<div class="list-row"><span>${esc(p.id)} · ${esc(p.from)}<small>${esc(fmtDate(p.date))}</small>${billChips(p.bills)}</span><span class="num"><b>${money(p.amount)}</b>${badge(p.status)}</span></div>`).join('') : '<p class="muted">Not paid yet.</p>'}
+    <div class="bl"><div class="bl-row tot"><span>Balance to pay</span><b>${money(b.balance)}</b></div></div>${b.remarks ? `<p>${esc(b.remarks)}</p>` : ''}${billChips(b.photos)}`);
+  const acts = b => [{ label: 'Details', fn: view }].concat(b.balance > 0.005 && (isPM() || canPayDirect()) ? [{ label: 'Pay', fn: x => billPayForm(x, reload) }] : [], b.canEdit ? [{ label: 'Edit', fn: x => billForm(x, reload) }] : [],
+    b.canDelete ? [{ label: 'Delete', danger: true, fn: x => removeRow('deletePurchase', { id: x.id }, 'Delete ' + x.id + '? Its stock' + (x.payments.length ? ' and payment' : '') + ' will also be removed.', reload) }] : []);
+  const h = $('#bRows', page);
+  h.innerHTML = rows.length ? tableHtml([
+    { k: 'id', label: 'Bill', html: (v, x) => `<b>${esc(v)}</b><small class="sub">${esc(fmtDate(x.date))}${x.invoiceNo ? ' · ' + esc(x.invoiceNo) : ''}</small>` },
+    { k: 'party', label: 'Supplier' },
+    { k: 'lines', label: 'Material · qty × rate', wrap: true, html: v => v.map(l => `<div>${esc(l.name)} <small class="muted">${esc(l.qty)} ${esc(l.unit)} × ${money(l.rate)}</small></div>`).join('') },
+    { k: 'total', label: 'Total', num: true, html: v => money(v) },
+    { k: 'paid', label: 'Paid', num: true, html: v => money(v) },
+    { k: 'balance', label: 'Balance', num: true, html: v => `<b class="${v > 0.005 ? 'txt-bad' : ''}">${money(v)}</b>` },
+    { k: 'status', label: 'Status', html: badge }
+  ], rows, acts) : emptyBox(billShow === 'due' ? 'Nothing is unpaid' : 'No material bills yet', entry && billShow === 'all' ? 'Use "+ Material Bill" when material arrives. Stock is added automatically.' : '', 'receipt');
+  bindActs(h, rows, acts);
+  $('#bShow', page).onchange = e => { billShow = e.target.value; reload(); };
+  const add = $('#bAdd', page); if (add) add.onclick = () => billForm(null, reload);
+  $('#bCsv', page).onclick = () => exportCSV('material_bills', ['Bill', 'Date', 'Supplier', 'Bill / challan no.', 'Location', 'Material', 'Qty', 'Unit', 'Rate', 'Amount', 'Bill total', 'Paid', 'Balance', 'Status', 'Entered by'],
+    [].concat(...rows.map(x => x.lines.map((l, i) => [x.id, x.date, x.party, x.invoiceNo, x.location, l.name, l.qty, l.unit, l.rate, l.amount].concat(i ? ['', '', ''] : [x.total, x.paid, x.balance], [x.status, x.by])))));
+};
 const allItems = () => (S.cfg.SubCategory || []).map(s => ({ v: s.value, l: s.value + (s.parent ? ' (' + s.parent + ')' : '') }));
 function walletExpenseForm(row, done, past) {
   formModal({
-    title: row ? 'Edit Expense ' + row.id : 'New Expense',
-    values: row ? { ExpenseDate: row.date, Amount: row.total, Category: row.category, SubCategory: row.subCategory, LocationID: row.locationId, PartyID: row.partyId, Description: row.description, BillLinks: row.bills } : { ExpenseDate: today() },
+    title: row ? 'Edit Expense ' + row.id : 'Work / Other Expense',
+    values: row ? { ExpenseDate: row.date, Amount: row.total, Category: row.category, SubCategory: row.subCategory, LocationID: row.locationId, PartyID: row.partyId, Basis: Number(row.qty) > 0 ? 'qty' : 'lump', Qty: row.qty, Unit: row.unit, Rate: row.rate, Description: row.description, BillLinks: row.bills } : { ExpenseDate: today(), Basis: 'qty' },
     editing: !!row, draftKey: 'walletExpense',
     fields: [
       { name: 'ExpenseDate', label: 'Date', type: 'date', required: true, maxToday: true },
       { name: 'PartyID', label: 'Paid To', type: 'select', required: true, party: 'Supplier', placeholder: 'Select party', hint: row && !row.partyId ? 'Entered earlier as: ' + row.paidTo : '' },
-      { name: 'Amount', label: 'Amount', type: 'number', required: true, positive: true },
       { name: 'Category', label: 'Category', type: 'select', options: cfgVals('BudgetCategory'), required: true },
       { name: 'SubCategory', label: 'Item (Cement, Steel…)', type: 'select', dependsOn: 'Category', optionsFn: v => (v.Category ? walletItems(v.Category) : allItems()), placeholder: 'Select item' },
       { name: 'LocationID', label: 'Location', type: 'select', options: S.locations.map(l => ({ v: l.LocationID, l: l.DisplayName })), required: S.locations.length > 0 },
-      { name: 'Description', label: 'Description', type: 'textarea', required: true },
+      { name: 'Basis', label: 'Paid by', type: 'select', required: true, options: [{ v: 'qty', l: 'Quantity × rate' }, { v: 'lump', l: 'Lump sum (no quantity)' }] },
+      { name: 'Qty', label: 'Quantity', type: 'number', required: true, positive: true, showIf: v => v.Basis === 'qty' },
+      { name: 'Unit', label: 'Unit', type: 'select', required: true, options: cfgVals('Unit'), showIf: v => v.Basis === 'qty' },
+      { name: 'Rate', label: 'Rate (per unit)', type: 'number', required: true, positive: true, showIf: v => v.Basis === 'qty' },
+      { name: 'Amount', label: 'Amount', type: 'number', required: true, positive: true, showIf: v => v.Basis === 'lump' },
+      { name: 'amt', type: 'info', showIf: v => v.Basis === 'qty', compute: v => 'Amount: ' + money(expAmt(v)) },
+      { name: 'Description', label: 'What was it for?', type: 'textarea', required: true, hint: 'e.g. 5 masons for boundary wall. For cement, steel and other material use "Material Bill".' },
       { name: 'BillLinks', label: 'Bill photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true, hint: 'Take a photo with the camera or choose from the gallery — up to 5.',
-        stamp: v => ['BILL · ' + (v.SubCategory || v.Category || ''), nameOf(S.parties, v.PartyID) + (v.Amount ? ' · ' + money(v.Amount) : ''), locName(v.LocationID)] }
+        stamp: v => ['BILL · ' + (v.SubCategory || v.Category || ''), nameOf(S.parties, v.PartyID) + (expAmt(v) ? ' · ' + money(expAmt(v)) : ''), locName(v.LocationID)] }
     ],
     onChange: (v, set, changed) => {                 // party picked → fill category, item and location from the last entry of that party
       if (changed === 'SubCategory' && v.SubCategory && !v.Category) {      // item picked first → its category fills itself
@@ -978,13 +1106,13 @@ function walletExpenseForm(row, done, past) {
         return;
       }
       if (changed !== 'PartyID' || v.Category) return;
-      const p = (past || []).find(x => x.partyId && x.partyId === v.PartyID && !x.machineId); if (!p) return;
+      const p = (past || []).find(x => x.partyId && x.partyId === v.PartyID && !x.machineId && !x.purchaseId); if (!p) return;
       set('Category', p.category); set('SubCategory', p.subCategory); if (!v.LocationID) set('LocationID', p.locationId);
     },
     buttons: [{ label: row ? 'Save & Resend' : 'Submit', primary: true }],
     validate: v => v.ExpenseDate > today() ? 'Date cannot be in the future' : (walletItems(v.Category).length && !v.SubCategory ? 'Item is required' : null),
     onSubmit: async (v, btn, rk) => {
-      await api('saveWalletExpense', { record: Object.assign({ ExpenseID: row ? row.id : '', MachineID: row ? row.machineId : '' }, v), requestKey: rk });
+      await api('saveWalletExpense', { record: Object.assign({ ExpenseID: row ? row.id : '', MachineID: row ? row.machineId : '' }, v, { Amount: expAmt(v) }), requestKey: rk });
       toast(row ? 'Expense updated' : 'Expense submitted for approval'); done();
     }
   });
@@ -1033,7 +1161,7 @@ VIEWS.wallet = async page => {
       ${owner && S.walletUsers.length > 1 ? `<select class="input sm" id="wPick">${optHtml(S.walletUsers.map(u => ({ v: u.id, l: u.name })), w.userId, 'Select PM')}</select>` : `<b>${esc(owner ? 'Wallet — ' + w.userName : 'My Wallet')}</b>`}
       <span class="spacer"></span>
       ${owner ? `<button class="btn btn-primary" id="wFund" type="button">${ic('banknote')}Give Funds</button>` : ''}
-      ${spender ? `<button class="btn btn-ghost" id="wReq" type="button">${ic('hand-coins')}Request Funds</button><button class="btn btn-primary" id="wAdd" type="button">${ic('plus')}Expense</button>` : ''}
+      ${spender ? `<button class="btn btn-ghost" id="wReq" type="button">${ic('hand-coins')}Request Funds</button><button class="btn btn-ghost" id="wAdd" type="button">${ic('plus')}Work / Other</button><button class="btn btn-primary" id="wBill" type="button">${ic('plus')}Material Bill</button>` : ''}
     </div>
     ${s.requestPending ? `<div class="banner">${ic('clock')}Fund request of ${money(s.requestPending)} is pending with the owners.</div>` : ''}
     <div class="kpis">
@@ -1047,12 +1175,12 @@ VIEWS.wallet = async page => {
     <div class="card"><div class="card-head"><h3>Expenses</h3></div><div id="wExp"></div></div>
     <div class="card"><div class="card-head"><h3>Fund requests &amp; received</h3></div><div id="wFunds"></div></div>`;
   const wire = (host, rows, acts) => { host.onclick = e => { const a = e.target.closest('[data-i]'); if (a && acts) acts(rows[+a.dataset.i])[+a.dataset.j].fn(rows[+a.dataset.i]); }; };
-  const expActs = spender ? r => (r.canEdit ? [{ label: 'Edit', fn: x => walletExpenseForm(x, reload) }] : []) : null;
+  const expActs = spender ? r => [].concat(r.canEdit ? [{ label: 'Edit', fn: x => walletExpenseForm(x, reload) }] : [], r.canCancel ? [{ label: 'Cancel', danger: true, fn: x => removeRow('cancelBillPayment', { id: x.id }, 'Cancel this payment of ' + money(x.total) + '? The bill ' + x.purchaseId + ' and its stock stay; the amount becomes unpaid.', reload) }] : []) : null;
   const expHost = $('#wExp', page);
   expHost.innerHTML = w.expenses.length ? tableHtml([
     { k: 'id', label: 'Expense', html: (v, r) => `<b>${esc(v)}</b><small class="sub">${esc(fmtDate(r.date))}</small>` },
     { k: 'category', label: 'Item / Paid to', html: (v, r) => esc(v) + (r.subCategory ? ' · ' + esc(r.subCategory) : '') + `<small class="sub">${esc(r.paidTo)}${r.locationId ? ' · ' + esc(locName(r.locationId)) : ''}</small>` },
-    { k: 'description', label: 'Description', wrap: true },
+    { k: 'description', label: 'Paid against', wrap: true, html: (v, r) => esc(v) + qtyLine(r.qty, r.unit, r.rate) },
     { k: 'total', label: 'Amount', num: true, html: v => money(v) },
     { k: 'approved', label: 'Approved', num: true, html: v => (v === '' ? '—' : money(v)) },
     { k: 'status', label: 'Status', html: (v, r) => badge(v) + (r.actionBy ? `<small class="sub">by ${esc(r.actionBy)}</small>` : '') + (r.note ? `<small class="sub">${esc(r.note)}</small>` : '') },
@@ -1074,6 +1202,7 @@ VIEWS.wallet = async page => {
   const pick = $('#wPick', page); if (pick) pick.onchange = () => { walletPick = pick.value; reload(); };
   const fb = $('#wFund', page); if (fb) fb.onclick = () => fundForm(w.userId, reload);
   const ab = $('#wAdd', page); if (ab) ab.onclick = () => walletExpenseForm(null, reload, w.expenses);
+  const mb = $('#wBill', page); if (mb) mb.onclick = () => billForm(null, reload);
   const rb = $('#wReq', page); if (rb) rb.onclick = () => (s.requestPending ? toast('Your previous request is still pending — wait for it to be approved, or cancel it', false) : fundRequestForm(reload));
 };
 
@@ -1233,20 +1362,21 @@ function storeItemForm(it, done) {
   const locked = it && (it.inQty || it.outQty) && !S.me.isSystem;
   formModal({
     title: it ? 'Edit item' : 'New item', editing: !!it,
-    values: it ? { Name: it.name, Unit: it.unit, OpeningQty: it.opening, MinStock: it.min || '' } : {},
+    values: it ? { Name: it.name, Unit: it.unit, OpeningQty: it.opening, MinStock: it.min || '', ExpItem: it.expItem } : {},
     fields: [
       { name: 'Name', label: 'Item name', required: true, wide: true, hint: 'e.g. Cement OPC 53, TMT 12mm, Red Bricks' },
       { name: 'Unit', label: 'Unit', type: 'select', required: true, options: cfgVals('Unit') },
+      { name: 'ExpItem', label: 'Expense item (for reports)', type: 'select', required: true, options: (S.cfg.SubCategory || []).filter(s => s.parent).map(s => ({ v: s.parent + '|' + s.value, l: s.value + ' (' + s.parent + ')' })) },
       { name: 'OpeningQty', label: 'Opening stock', type: 'number', hint: locked ? 'Entries exist — only the owner can change the opening stock' : 'Quantity in the store right now' },
       { name: 'MinStock', label: 'Low stock alert', type: 'number', hint: 'Item turns red when stock falls to this level' }
     ],
-    onSubmit: async v => { await api('saveStoreItem', { record: Object.assign({ ItemID: it ? it.id : '' }, v) }); toast('Item saved'); done(); }
+    onSubmit: async v => { const r = await api('saveStoreItem', { record: Object.assign({ ItemID: it ? it.id : '' }, v) }); toast('Item saved'); done(r.id, v); }
   });
 }
 function storeTxnForm(type, items, done) {
   const isIn = type === 'IN', find = id => items.find(i => i.id === id);
   formModal({
-    title: isIn ? 'Stock IN' : 'Stock OUT', values: { TxnDate: today() }, draftKey: 'store' + type,
+    title: isIn ? 'Stock IN without bill' : 'Stock OUT', values: { TxnDate: today() }, draftKey: 'store' + type,
     fields: [
       { name: 'TxnDate', label: 'Date', type: 'date', required: true, maxToday: true },
       { name: 'ItemID', label: 'Item', type: 'select', required: true, options: stockOpts(items) },
@@ -1269,7 +1399,7 @@ VIEWS.store = async page => {
   if (location.hash.slice(1) !== 'store') return;
   const low = r.items.filter(i => i.low);
   page.innerHTML = `
-    <div class="toolbar"><b>Site store</b><span class="spacer"></span>${entry ? `<button class="btn btn-ghost" id="sItem" type="button">${ic('plus')}Item</button><button class="btn btn-ghost" id="sOut" type="button">Stock OUT</button><button class="btn btn-primary" id="sIn" type="button">${ic('plus')}Stock IN</button>` : ''}</div>
+    <div class="toolbar"><b>Site store</b><span class="spacer"></span>${entry ? `<button class="btn btn-ghost" id="sItem" type="button">${ic('plus')}Item</button><button class="btn btn-ghost" id="sOut" type="button">Stock OUT</button><button class="btn btn-ghost" id="sIn" type="button">IN without bill</button><button class="btn btn-primary" id="sBill" type="button">${ic('plus')}Material Bill</button>` : ''}</div>
     ${low.length ? `<div class="banner bad">${ic('alert')}Low stock: ${low.map(i => esc(i.name) + ' (' + i.stock + ' ' + esc(i.unit) + ')').join(', ')}</div>` : ''}
     <div class="card"><div class="card-head"><h3>Stock</h3></div><div id="sItems"></div></div>
     <div class="card"><div class="card-head"><h3>IN / OUT ledger</h3><button class="btn btn-ghost" id="sCsv" type="button">${ic('download')}CSV</button></div>
@@ -1292,17 +1422,19 @@ VIEWS.store = async page => {
     { k: 'item', label: 'Item' },
     { k: 'type', label: 'IN / OUT', html: v => `<span class="badge ${v === 'IN' ? 'ok' : 'info'}">${esc(v)}</span>` },
     { k: 'qty', label: 'Qty', num: true, html: (v, x) => `<b>${x.type === 'IN' ? '+' : '−'}${esc(v)}</b> ${esc(x.unit)}` },
-    { k: 'source', label: 'From / To', wrap: true, html: (v, x) => (x.type === 'IN' ? esc(v) : esc(x.location || '—')) + (x.refType === 'DailyWork' ? `<small class="sub">Daily work ${esc(x.refId)}: ${esc(x.remarks)}</small>` : (x.remarks ? `<small class="sub">${esc(x.remarks)}</small>` : '')) },
+    { k: 'rate', label: 'Rate', num: true, html: v => (Number(v) > 0 ? money(v) : '—') },
+    { k: 'source', label: 'From / To', wrap: true, html: (v, x) => (x.type === 'IN' ? esc(v) : esc(x.location || '—')) + (x.refType === 'DailyWork' ? `<small class="sub">Daily work ${esc(x.refId)}: ${esc(x.remarks)}</small>` : (x.refType === 'Purchase' ? `<small class="sub">Material bill ${esc(x.refId)}</small>` : '') + (x.remarks ? `<small class="sub">${esc(x.remarks)}</small>` : '')) },
     { k: 'photo', label: 'Photo', html: v => linkChip(v, 'Challan') || '—' }
   ], r.txns, tActs) : '<p class="muted">No entries for this filter.</p>';
   bindActs(th, r.txns, tActs);
   const need = fn => () => (r.items.length ? fn() : toast('Add an item first using "+ Item"', false));
   const bI = $('#sItem', page); if (bI) bI.onclick = () => storeItemForm(null, reload);
+  const bB = $('#sBill', page); if (bB) bB.onclick = () => billForm(null, reload);
   const bIn = $('#sIn', page); if (bIn) bIn.onclick = need(() => storeTxnForm('IN', r.items, reload));
   const bOut = $('#sOut', page); if (bOut) bOut.onclick = need(() => storeTxnForm('OUT', r.items, reload));
   [['sfI', 'item'], ['sfF', 'from'], ['sfT', 'to']].forEach(p => { $('#' + p[0], page).onchange = e => { SF[p[1]] = e.target.value; reload(); }; });
-  $('#sCsv', page).onclick = () => exportCSV('store_ledger', ['Date', 'Item', 'Type', 'Qty', 'Unit', 'From (IN)', 'Location (OUT)', 'Reference', 'Remarks', 'Entered by', 'Photo'],
-    r.txns.map(x => [x.date, x.item, x.type, x.qty, x.unit, x.source, x.location, x.refType === 'DailyWork' ? x.refId : '', x.remarks, x.by, x.photo]));
+  $('#sCsv', page).onclick = () => exportCSV('store_ledger', ['Date', 'Item', 'Type', 'Qty', 'Unit', 'Rate', 'From (IN)', 'Location (OUT)', 'Reference', 'Remarks', 'Entered by', 'Photo'],
+    r.txns.map(x => [x.date, x.item, x.type, x.qty, x.unit, x.rate, x.source, x.location, x.refId, x.remarks, x.by, x.photo]));
 };
 
 const WF = { location: '', from: '', to: '' };
@@ -1487,7 +1619,7 @@ VIEWS.payments = page => {
 
 /* ---------------- Reports ---------------- */
 VIEWS.reports = page => {
-  const types = [{ v: 'items', l: 'Material-wise (Item)' }, { v: 'locations', l: 'Location-wise' }, { v: 'locationItems', l: 'Location × Material' }, { v: 'budget', l: 'Budget vs Actual' }, { v: 'packages', l: 'Work Package Cost' }, { v: 'outstanding', l: 'Party Outstanding & Ageing' }, { v: 'cashbook', l: 'Cash / Bank Book' }, { v: 'missingBills', l: 'Expenses Without Bill' }];
+  const types = [{ v: 'materials', l: 'Material Received (Qty & Rate)' }, { v: 'items', l: 'Item-wise Expense' }, { v: 'locations', l: 'Location-wise' }, { v: 'locationItems', l: 'Location × Material' }, { v: 'budget', l: 'Budget vs Actual' }, { v: 'packages', l: 'Work Package Cost' }, { v: 'outstanding', l: 'Party Outstanding & Ageing' }, { v: 'cashbook', l: 'Cash / Bank Book' }, { v: 'missingBills', l: 'Expenses Without Bill' }];
   page.innerHTML = `<div class="toolbar">
       <select class="input sm" id="rType">${types.map(t => `<option value="${t.v}">${esc(t.l)}</option>`).join('')}</select>
       <select class="input sm hidden" id="rAcc">${cfgVals('Account').map(a => `<option>${esc(a)}</option>`).join('')}</select>
@@ -1501,18 +1633,18 @@ VIEWS.reports = page => {
   let last = { rows: [], keys: [] };
   const label = k => k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, '–').replace(' Pct', ' %');
   const run = async () => {
-    const type = $('#rType', page).value, cash = type === 'cashbook', det = ['items', 'locations', 'locationItems'].indexOf(type) > -1;
+    const type = $('#rType', page).value, cash = type === 'cashbook', det = ['items', 'locations', 'locationItems', 'materials'].indexOf(type) > -1;
     $('#rAcc', page).classList.toggle('hidden', !cash);
     ['rFrom', 'rTo'].forEach(id => $('#' + id, page).classList.toggle('hidden', !(cash || det)));
-    ['rLoc', 'rCat'].forEach(id => $('#' + id, page).classList.toggle('hidden', !det));
+    ['rLoc', 'rCat'].forEach(id => $('#' + id, page).classList.toggle('hidden', !det || (id === 'rCat' && type === 'materials')));
     body.innerHTML = skeleton(5);
     try {
       const r = await api('report', { type: type, account: $('#rAcc', page).value, from: $('#rFrom', page).value, to: $('#rTo', page).value, location: $('#rLoc', page).value, category: $('#rCat', page).value });
       const keys = r.rows.length ? Object.keys(r.rows[0]) : [];
       last = { rows: r.rows, keys: keys, type: type };
       const isNum = k => typeof r.rows[0][k] === 'number';
-      const cols = keys.map(k => isNum(k) ? { k: k, label: label(k), num: true, html: v => k === 'UsedPct' ? esc(v) + '%' : (k === 'Entries' ? esc(v) : money(v)) } : { k: k, label: label(k), wrap: /^(Description|Particulars)$/.test(k), fmt: /date/i.test(k) ? fmtDate : null });
-      const foot = keys.length && !cash ? `<tfoot><tr>${keys.map((k, i) => i === 0 ? '<td>Total</td>' : (isNum(k) && k !== 'UsedPct' ? `<td class="num">${k === 'Entries' ? r.rows.reduce((a, x) => a + x[k], 0) : money(r.rows.reduce((a, x) => a + x[k], 0))}</td>` : '<td></td>')).join('')}</tr></tfoot>` : '';
+      const cols = keys.map(k => isNum(k) ? { k: k, label: label(k), num: true, html: v => k === 'UsedPct' ? esc(v) + '%' : (k === 'Entries' || k === 'Qty' ? esc(v) : money(v)) } : { k: k, label: label(k), wrap: /^(Description|Particulars)$/.test(k), fmt: /date/i.test(k) ? fmtDate : null });
+      const foot = keys.length && !cash ? `<tfoot><tr>${keys.map((k, i) => i === 0 ? '<td>Total</td>' : (isNum(k) && ['UsedPct', 'Qty', 'AvgRate', 'LastRate'].indexOf(k) === -1 ? `<td class="num">${k === 'Entries' ? r.rows.reduce((a, x) => a + x[k], 0) : money(r.rows.reduce((a, x) => a + x[k], 0))}</td>` : '<td></td>')).join('')}</tr></tfoot>` : '';
       body.innerHTML = (cash ? `<div class="kpis"><div class="kpi"><div class="k-label">Opening Balance</div><div class="k-value">${money(r.opening)}</div></div><div class="kpi"><div class="k-label">Closing Balance</div><div class="k-value">${money(r.closing)}</div></div></div>` : '') +
         (r.rows.length ? tableHtml(cols, r.rows, null, foot) : emptyBox('No data for this report', '', 'chart-column'));
     } catch (e) { body.innerHTML = errorBox(e.message); }
