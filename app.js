@@ -1585,6 +1585,7 @@ VIEWS.parties = page => {
     const m = modal('Ledger — ' + row.Name, skeleton(4), '<button class="btn btn-ghost" type="button" data-x="csv">Export CSV</button>', 'wide');
     try {
       const r = await api('partyLedger', { id: row.PartyID });
+r.rows = r.rows.filter(x => !x.note); 
       const cols = [{ k: 'date', label: 'Date', fmt: fmtDate }, { k: 'ref', label: 'Ref' }, { k: 'particulars', label: 'Particulars', wrap: true }, { k: 'credit', label: 'Bill', num: true, html: v => v ? money(v) : '' }, { k: 'debit', label: 'Paid', num: true, html: (v, x) => v ? money(v) : (x.note ? '<small class="muted">' + money(x.note) + ' adj.</small>' : '') }, { k: 'balance', label: 'Balance', num: true, html: v => money(v) }];
       $('.modal-body', m.el).innerHTML = `<div class="kpis"><div class="kpi"><div class="k-label">Opening</div><div class="k-value">${money(r.opening)}</div></div><div class="kpi"><div class="k-label">Outstanding</div><div class="k-value">${money(r.outstanding)}</div></div><div class="kpi"><div class="k-label">Advance Balance</div><div class="k-value">${money(r.advanceBal)}</div></div><div class="kpi"><div class="k-label">Net Payable</div><div class="k-value">${money(r.net)}</div></div></div>` +
         (r.rows.length ? tableHtml(cols, r.rows) : '<p class="muted">No transactions yet.</p>');
