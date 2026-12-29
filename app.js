@@ -954,6 +954,7 @@ VIEWS.approvals = async page => {
 let walletPick = '';
 const walletItems = cat => (S.cfg.SubCategory || []).filter(s => !s.parent || s.parent === cat).map(s => s.value);
 const accField = name => ({ name: name, label: 'Paid from account', type: 'select', options: cfgVals('Account'), placeholder: 'Own money (not from these accounts)', wide: true });
+const allItems = () => (S.cfg.SubCategory || []).map(s => ({ v: s.value, l: s.value + (s.parent ? ' (' + s.parent + ')' : '') }));
 function walletExpenseForm(row, done, past) {
   formModal({
     title: row ? 'Edit Expense ' + row.id : 'New Expense',
@@ -964,13 +965,18 @@ function walletExpenseForm(row, done, past) {
       { name: 'PartyID', label: 'Paid To', type: 'select', required: true, party: 'Supplier', placeholder: 'Select party', hint: row && !row.partyId ? 'Entered earlier as: ' + row.paidTo : '' },
       { name: 'Amount', label: 'Amount', type: 'number', required: true, positive: true },
       { name: 'Category', label: 'Category', type: 'select', options: cfgVals('BudgetCategory'), required: true },
-      { name: 'SubCategory', label: 'Item (Cement, Steel…)', type: 'select', dependsOn: 'Category', optionsFn: v => walletItems(v.Category), placeholder: 'Select item' },
+      { name: 'SubCategory', label: 'Item (Cement, Steel…)', type: 'select', dependsOn: 'Category', optionsFn: v => (v.Category ? walletItems(v.Category) : allItems()), placeholder: 'Select item' },
       { name: 'LocationID', label: 'Location', type: 'select', options: S.locations.map(l => ({ v: l.LocationID, l: l.DisplayName })), required: S.locations.length > 0 },
       { name: 'Description', label: 'Description', type: 'textarea', required: true },
       { name: 'BillLinks', label: 'Bill photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true, hint: 'Take a photo with the camera or choose from the gallery — up to 5.',
         stamp: v => ['BILL · ' + (v.SubCategory || v.Category || ''), nameOf(S.parties, v.PartyID) + (v.Amount ? ' · ' + money(v.Amount) : ''), locName(v.LocationID)] }
     ],
     onChange: (v, set, changed) => {                 // party picked → fill category, item and location from the last entry of that party
+      if (changed === 'SubCategory' && v.SubCategory && !v.Category) {      // item picked first → its category fills itself
+        const m = (S.cfg.SubCategory || []).filter(s => s.value === v.SubCategory);
+        if (m.length === 1 && m[0].parent) { set('Category', m[0].parent); set('SubCategory', v.SubCategory); }
+        return;
+      }
       if (changed !== 'PartyID' || v.Category) return;
       const p = (past || []).find(x => x.partyId && x.partyId === v.PartyID && !x.machineId); if (!p) return;
       set('Category', p.category); set('SubCategory', p.subCategory); if (!v.LocationID) set('LocationID', p.locationId);
