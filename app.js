@@ -64,7 +64,7 @@ const ic = n => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="current
 /* ---- Fast data: recent read results are remembered so pages open instantly.
         Any change (save / approve / delete / payment …) clears everything,
         so a page never shows figures from before that change. ---- */
-const READS = { bootstrap: 1, dashboard: 1, list: 1, listApprovals: 1, partyLedger: 1, payables: 1, report: 1, wallet: 1, machines: 1, store: 1, dailyWork: 1, scrap: 1, purchases: 1 };
+const READS = { bootstrap: 1, dashboard: 1, list: 1, listApprovals: 1, partyLedger: 1, payables: 1, report: 1, wallet: 1, machines: 1, store: 1, dailyWork: 1, scrap: 1, purchases: 1, advances: 1 };
 const DC = new Map(), DC_TTL = 5 * 60 * 1000;
 let DC_GEN = 0;
 const dcKey = (action, data) => action + '|' + JSON.stringify(data || {});
@@ -373,6 +373,12 @@ function optHtml(options, val, placeholder) {
   if (val !== '' && val != null && !list.some(o => String(o.v) === String(val))) list.push({ v: val, l: val });
   return `<option value="">${esc(placeholder || 'Select')}</option>` + list.map(o => `<option value="${esc(o.v)}" ${String(o.v) === String(val) ? 'selected' : ''}>${esc(o.l)}</option>`).join('');
 }
+/* ---- Money already lying with a party: shown in the bill forms and used by itself ---- */
+let ADV = {};
+const loadAdv = async () => { try { ADV = (await api('advances')).advances || {}; } catch (e) { ADV = {}; } };
+const advLine = total => ({ name: 'advInfo', type: 'info', showIf: v => ADV[v.PartyID] > 0, compute: v => { const a = ADV[v.PartyID] || 0, u = Math.min(a, total(v)); return 'Already given to this party: ' + money(a) + (u > 0 ? ' · ' + money(u) + ' of this bill will be settled from it' : ''); } });
+const leftOf = (v, rest) => Math.round((rest - Math.min(ADV[v.PartyID] || 0, Math.max(0, rest))) * 100) / 100;      // after the advance is used
+const savedMsg = (msg, r) => msg + (r && r.adjusted > 0 ? ' · ' + money(r.adjusted) + ' settled from advance' : '');
 /* ---- Party dropdown: the usual type for this form comes first, "+ New party" adds without leaving the form ---- */
 const partyOpts = first => S.parties.slice().sort((a, b) => ((b.type === first) - (a.type === first)) || a.name.localeCompare(b.name)).map(p => ({ v: p.id, l: p.name + ' (' + p.type + ')' }));
 const canAddParty = () => canEntry() || can('parties', 'create');
@@ -709,7 +715,7 @@ function renderDash(page, d, quiet) {
         </div>
         <div class="kpis">
           ${kpi('hand-coins', 'Payables outstanding', d.payable, 'Bills and material not yet paid', can('parties', 'view') ? 'parties' : '', 'money')}
-          ${kpi('banknote', 'Advances with parties', d.advances, 'Not yet adjusted against bills', can('parties', 'view') ? 'parties' : '', 'money')}
+          ${kpi('banknote', 'Advance with parties', d.advances, 'Money given, bill not entered yet', can('parties', 'view') ? 'parties' : '', 'money')}
           ${kApprovals}${kPackages}
         </div>
       </div>
@@ -857,8 +863,10 @@ VIEWS.budget = page => {
 };
 
 /* ---------------- Expenses ---------------- */
-function expenseForm(row, done) {
+async function expenseForm(row, done) {
+  await loadAdv();
   const payHere = !S.approval && can('payments', 'create'), sumOf = v => Math.round(((Number(v.BaseAmount) || 0) + (Number(v.TaxAmount) || 0)) * 100) / 100;
+  const oldAdj = row ? Number(row.FromAdvance) || 0 : 0; if (oldAdj && ADV[row.PartyID] !== undefined) ADV[row.PartyID] += oldAdj; else if (oldAdj) ADV[row.PartyID] = oldAdj;      // editing frees what this bill had used
   const paidOf = v => (v.PayType === 'full' ? sumOf(v) : (v.PayType === 'part' ? Number(v.PayNow) || 0 : 0)), paid = v => v.PayType === 'full' || v.PayType === 'part';
   const subs = cat => (S.cfg.SubCategory || []).filter(s => !s.parent || s.parent === cat).map(s => s.value);
   formModal({
@@ -877,28 +885,29 @@ function expenseForm(row, done) {
       { name: 'calc', type: 'info', compute: v => 'Total: ' + money((Number(v.BaseAmount) || 0) + (Number(v.TaxAmount) || 0)) },
       { name: 'InvoiceNo', label: 'Invoice / Bill No.', max: 60 }, { name: 'InvoiceDate', label: 'Invoice Date', type: 'date' },
       { name: 'BillLink', label: 'Bill / Receipt (photo or PDF)', type: 'file', wide: true, stamp: v => ['BILL · ' + (v.Category || ''), (v.InvoiceNo ? 'Inv ' + v.InvoiceNo : '') + (v.BaseAmount ? ' · ' + money(v.BaseAmount) : '')] }
-    ].concat(payHere ? [
-      { name: 'PayType', label: 'Payment', type: 'select', required: true, options: [{ v: 'full', l: 'Full amount paid now' }, { v: 'part', l: 'Part paid now' }, { v: 'later', l: 'Not paid yet (credit)' }] },
+    ].concat(S.approval ? [] : [advLine(v => sumOf(v) - paidOf(v))]).concat(payHere ? [
+      { name: 'PayType', label: 'Payment', type: 'select', required: true, options: [{ v: 'full', l: 'Full amount paid now' }, { v: 'part', l: 'Part paid now' }, { v: 'later', l: 'Nothing paid now (credit / from advance)' }] },
       { name: 'PayNow', label: 'Amount paid now', type: 'number', required: true, positive: true, showIf: v => v.PayType === 'part' },
       { name: 'PayMode', label: 'Payment mode', type: 'select', required: true, options: cfgVals('PaymentMode'), showIf: paid },
       { name: 'PayAccount', label: 'Paid from account', type: 'select', required: true, options: cfgVals('Account'), showIf: paid },
       { name: 'PayRef', label: 'Reference / UTR / Cheque No.', max: 80, showIf: paid },
-      { name: 'payInfo', type: 'info', showIf: v => !!v.PayType, compute: v => 'Paid now ' + money(paidOf(v)) + ' · Balance ' + money(sumOf(v) - paidOf(v)) }
+      { name: 'payInfo', type: 'info', showIf: v => !!v.PayType, compute: v => 'Paid now ' + money(paidOf(v)) + ' · Still to pay ' + money(leftOf(v, sumOf(v) - paidOf(v))) }
     ] : []),
+    onChange: (v, set, changed) => { if (changed === 'PartyID' && payHere && !v.PayType && ADV[v.PartyID] > 0) set('PayType', 'later'); },
     buttons: S.approval ? [{ label: 'Save Draft', submit: false }, { label: 'Submit for Approval', primary: true, submit: true }] : [{ label: 'Save', primary: true, submit: true }],
     validate: v => v.ExpenseDate > today() ? 'Expense date cannot be in the future' : (v.PayType === 'part' && v.PayNow >= sumOf(v) ? 'Part payment must be less than the total ' + money(sumOf(v)) : null),
     onSubmit: async (v, btn, rk) => {
       const rec = { ExpenseID: row ? row.ExpenseID : '' };
       Object.keys(v).forEach(k => { if (!/^Pay(Type|Now|Mode|Account|Ref)$/.test(k)) rec[k] = v[k]; });
       const pay = payHere && paidOf(v) > 0 ? { Amount: paidOf(v), Mode: v.PayMode, Account: v.PayAccount, ReferenceNo: v.PayRef } : null;
-      await api('saveExpense', { record: rec, submit: btn.submit, pay: pay, requestKey: rk });
-      toast(!S.approval ? (pay ? 'Expense and payment saved' : 'Expense saved') : (btn.submit ? 'Expense submitted for approval' : 'Draft saved'));
+      const res = await api('saveExpense', { record: rec, submit: btn.submit, pay: pay, requestKey: rk });
+      toast(!S.approval ? savedMsg(pay ? 'Expense and payment saved' : 'Expense saved', res) : (btn.submit ? 'Expense submitted for approval' : 'Draft saved'));
       done();
     }
   });
 }
 VIEWS.expenses = page => {
-  const editable = r => (S.approval ? r.ApprovalStatus === 'Draft' || r.ApprovalStatus === 'Rejected' : !(Number(r.PaidAmount) > 0)) && can('expenses', 'edit') && r.Source !== 'Wallet' && !r.PurchaseID;
+  const editable = r => (S.approval ? r.ApprovalStatus === 'Draft' || r.ApprovalStatus === 'Rejected' : !(Number(r.PaidAmount) - (Number(r.FromAdvance) || 0) > 0.005)) && can('expenses', 'edit') && r.Source !== 'Wallet' && !r.PurchaseID;
   const lv = listView(page, {
     entity: 'expenses', dates: true, canExport: can('expenses', 'export'), addLabel: 'New Expense', onAdd: can('expenses', 'create') ? () => expenseForm(null, () => lv.reload()) : null,
     filters: (S.approval ? [{ k: 'ApprovalStatus', label: 'Approval', options: ['Draft', 'Submitted', 'Approved', 'Rejected'] }] : []).concat([{ k: 'PaymentStatus', label: 'Payment', options: ['Unpaid', 'Partially Paid', 'Paid'] }, { k: 'Category', label: 'Category', options: cfgVals('BudgetCategory') }]),
@@ -915,7 +924,7 @@ VIEWS.expenses = page => {
       { k: 'ApprovalStatus', label: 'Status', html: (v, r) => {
         const part = r.Source === 'Wallet' && v === 'Approved' && r.ApprovedAmount !== '' && Number(r.ApprovedAmount) < Number(r.TotalAmount) - 0.005;
         return `<span class="badges">${!S.approval && v === 'Approved' && !part ? '' : badge(part ? 'Partially Approved' : v)}${r.Source === 'Wallet' ? '<span class="badge">PM Wallet</span>' : (v === 'Approved' ? badge(r.PaymentStatus) : '')}</span>` +
-          (r.ApprovalNote ? `<small class="sub">${esc(r.ApprovalNote)}</small>` : (v === 'Rejected' && r.RejectReason ? `<small class="sub">${esc(r.RejectReason)}</small>` : ''));
+          (Number(r.FromAdvance) > 0 ? `<small class="sub">${money(r.FromAdvance)} from advance</small>` : '') + (r.ApprovalNote ? `<small class="sub">${esc(r.ApprovalNote)}</small>` : (v === 'Rejected' && r.RejectReason ? `<small class="sub">${esc(r.RejectReason)}</small>` : ''));
       } },
       { k: 'PaymentStatus', label: 'Payment', csvOnly: true }, { k: 'RejectReason', label: 'Reject Reason', csvOnly: true },
       { k: 'EnteredBy', label: 'Entered by', fmt: userName, csvOnly: true }],
@@ -929,7 +938,7 @@ VIEWS.expenses = page => {
         if (!reason) return;
         try { await api('reopenExpense', { id: x.ExpenseID, reason: reason }); toast('Expense reopened'); lv.reload(); } catch (e) { toast(e.message, false); }
       } });
-      if (S.approval ? r.ApprovalStatus !== 'Approved' && can('expenses', 'delete') : (r.Source === 'Wallet' ? S.me.isSystem : can('expenses', 'delete') && !(Number(r.PaidAmount) > 0))) a.push({ label: 'Delete', danger: true, fn: x => removeRow('deleteExpense', { id: x.ExpenseID }, 'Delete expense ' + x.ExpenseID + '?', lv.reload) });
+      if (S.approval ? r.ApprovalStatus !== 'Approved' && can('expenses', 'delete') : (r.Source === 'Wallet' ? S.me.isSystem : can('expenses', 'delete') && r.Source !== 'Advance' && !(Number(r.PaidAmount) - (Number(r.FromAdvance) || 0) > 0.005))) a.push({ label: 'Delete', danger: true, fn: x => removeRow('deleteExpense', { id: x.ExpenseID }, 'Delete expense ' + x.ExpenseID + '?', lv.reload) });
       return a;
     }
   });
@@ -996,15 +1005,17 @@ const canPayDirect = () => S.me.isSystem || (can('payments', 'create') && can('e
 /* ---------------- Material bills: what came, qty, rate, how much is paid ---------------- */
 async function billForm(b, done) {
   let st;
-  try { st = await api('store', {}); } catch (e) { return toast(e.message, false); }
+  try { st = (await Promise.all([api('store', {}), loadAdv()]))[0]; } catch (e) { return toast(e.message, false); }
+  if (b) { const u = b.payments.filter(p => p.from === 'From advance').reduce((a, p) => a + p.amount, 0); if (u) ADV[b.partyId] = (ADV[b.partyId] || 0) + u; }      // editing frees what this bill had used
   const items = st.items, find = id => items.find(i => i.id === id), n = x => Number(x) || 0, pm = isPM();
   const amt = r => Math.round(n(r.qty) * n(r.rate) * 100) / 100;
   const total = v => Math.round(((v.Lines || []).reduce((a, r) => a + amt(r), 0) + n(v.TaxAmount) + n(v.OtherAmount)) * 100) / 100;
+  const own = b ? b.payments.filter(p => p.from === 'PM Wallet').reduce((a, p) => a + p.amount, 0) : 0;
   const paidOf = v => (!pm || v.PayType === 'later' ? 0 : (v.PayType === 'part' ? n(v.PayNow) : total(v)));
   formModal({
     title: b ? 'Edit Material Bill ' + b.id : 'New Material Bill', editing: !!b, draftKey: 'materialBill',
     values: b ? { PurchaseDate: b.date, PartyID: b.partyId, InvoiceNo: b.invoiceNo, LocationID: b.locationId, Lines: b.lines.map(l => ({ itemId: l.id, qty: l.qty, rate: l.rate })), TaxAmount: b.tax || '', OtherAmount: b.other || '',
-      PayType: b.paid <= 0 ? 'later' : (b.balance > 0 ? 'part' : 'full'), PayNow: b.paid || '', Photos: b.photos, Remarks: b.remarks } : { PurchaseDate: today(), PayType: '' },
+      PayType: own <= 0 ? 'later' : (b.total - own > 0.005 ? 'part' : 'full'), PayNow: own || '', Photos: b.photos, Remarks: b.remarks } : { PurchaseDate: today(), PayType: '' },
     fields: [
       { name: 'PurchaseDate', label: 'Date', type: 'date', required: true, maxToday: true },
       { name: 'PartyID', label: 'Supplier', type: 'select', required: true, party: 'Supplier', placeholder: 'Select supplier' },
@@ -1016,14 +1027,15 @@ async function billForm(b, done) {
       { name: 'TaxAmount', label: 'GST amount', type: 'number' },
       { name: 'OtherAmount', label: 'Transport / loading', type: 'number' }
     ].concat(pm ? [
-      { name: 'PayType', label: 'Payment', type: 'select', required: true, options: [{ v: 'full', l: 'Full amount paid now' }, { v: 'part', l: 'Part paid now' }, { v: 'later', l: 'Not paid yet (credit)' }] },
+      { name: 'PayType', label: 'Payment', type: 'select', required: true, options: [{ v: 'full', l: 'Full amount paid now' }, { v: 'part', l: 'Part paid now' }, { v: 'later', l: 'Nothing paid now (credit / from advance)' }] },
       { name: 'PayNow', label: 'Amount paid now', type: 'number', required: true, positive: true, showIf: v => v.PayType === 'part' }
-    ] : []).concat([
-      { name: 'tot', type: 'info', compute: v => 'Bill total: ' + money(total(v)) + (pm && v.PayType ? ' · Paid now ' + money(paidOf(v)) + ' · Balance ' + money(total(v) - paidOf(v)) : '') },
+    ] : []).concat([advLine(v => total(v) - paidOf(v))]).concat([
+      { name: 'tot', type: 'info', compute: v => 'Bill total: ' + money(total(v)) + (pm && v.PayType ? ' · Paid now ' + money(paidOf(v)) + ' · Still to pay ' + money(leftOf(v, total(v) - paidOf(v))) : '') },
       { name: 'Photos', label: 'Bill / challan photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true, stamp: v => ['MATERIAL · ' + nameOf(S.parties, v.PartyID), (v.InvoiceNo ? 'Bill ' + v.InvoiceNo + ' · ' : '') + money(total(v)), locName(v.LocationID)] },
       { name: 'Remarks', label: 'Remarks', type: 'textarea' }
     ]),
     buttons: [{ label: 'Save', primary: true }],
+    onChange: (v, set, changed) => { if (changed === 'PartyID' && pm && !v.PayType && ADV[v.PartyID] > 0) set('PayType', 'later'); },
     validate: v => {
       if (!v.Lines.length) return 'Add at least 1 material';
       for (const r of v.Lines) {
@@ -1035,8 +1047,8 @@ async function billForm(b, done) {
     },
     onSubmit: async (v, btn, rk) => {
       const pay = paidOf(v);
-      await api('savePurchase', { record: { replaceId: b ? b.id : '', PurchaseDate: v.PurchaseDate, PartyID: v.PartyID, InvoiceNo: v.InvoiceNo, LocationID: v.LocationID, Lines: v.Lines, TaxAmount: v.TaxAmount, OtherAmount: v.OtherAmount, Photos: v.Photos, Remarks: v.Remarks, Pay: pay }, requestKey: rk });
-      toast(pay > 0 ? 'Bill saved, stock added, payment ' + (S.approval ? 'sent for approval' : 'recorded') : 'Bill saved and stock added'); done();
+      const res = await api('savePurchase', { record: { replaceId: b ? b.id : '', PurchaseDate: v.PurchaseDate, PartyID: v.PartyID, InvoiceNo: v.InvoiceNo, LocationID: v.LocationID, Lines: v.Lines, TaxAmount: v.TaxAmount, OtherAmount: v.OtherAmount, Photos: v.Photos, Remarks: v.Remarks, Pay: pay }, requestKey: rk });
+      toast(savedMsg(pay > 0 ? 'Bill saved, stock added, payment ' + (S.approval ? 'sent for approval' : 'recorded') : 'Bill saved and stock added', res)); done();
     }
   });
 }
@@ -1581,8 +1593,9 @@ VIEWS.parties = page => {
   const lv = listView(page, {
     entity: 'parties', canExport: can('parties', 'export'), addLabel: 'Add Party', onAdd: can('parties', 'create') ? () => form(null) : null,
     filters: [{ k: 'PartyType', label: 'Type', options: cfgVals('PartyType') }],
-    cols: [{ k: 'Name', label: 'Name' }, { k: 'PartyType', label: 'Type' }, { k: 'Trade', label: 'Trade' }, { k: 'ContactPerson', label: 'Contact' }, { k: 'Phone', label: 'Phone' },
-      { k: 'Outstanding', label: 'Outstanding', num: true, html: v => money(v) }, { k: 'AdvanceBalance', label: 'Advance', num: true, html: v => money(v) }],
+    cols: [{ k: 'Name', label: 'Name' }, { k: 'PartyType', label: 'Type' }, { k: 'Phone', label: 'Phone' },
+      { k: 'MoneyGiven', label: 'Money given', num: true, html: v => money(v) }, { k: 'BillsTotal', label: 'Bills received', num: true, html: v => money(v) },
+      { k: 'Outstanding', label: 'To pay', num: true, html: v => (Number(v) > 0 ? `<b class="txt-bad">${money(v)}</b>` : '—') }, { k: 'AdvanceBalance', label: 'Advance left', num: true, html: v => (Number(v) > 0 ? `<b>${money(v)}</b>` : '—') }],
     actions: r => [].concat(S.me.hideAmounts ? [] : [{ label: 'Ledger', fn: ledger }], can('parties', 'edit') ? [{ label: 'Edit', fn: form }] : [],
       can('parties', 'delete') ? [{ label: 'Delete', danger: true, fn: x => removeRow('deleteMaster', { entity: 'party', id: x.PartyID }, 'Delete party "' + x.Name + '"?', async () => { await refreshBoot(); lv.reload(); }) }] : [])
   });
@@ -1595,9 +1608,9 @@ async function paymentForm(preset, done) {
   const exp = id => pay.find(p => p.id === id);
   const accounts = cfgVals('Account');
   formModal({
-    title: 'New Payment Entry', values: Object.assign({ PaymentDate: today(), Type: 'Payment', Amount: preset && preset.RefID && exp(preset.RefID) ? exp(preset.RefID).balance : '' }, preset || {}), draftKey: preset ? null : 'payment',
+    title: 'New Payment Entry', values: Object.assign({ PaymentDate: today(), Type: 'Advance', Amount: preset && preset.RefID && exp(preset.RefID) ? exp(preset.RefID).balance : '' }, preset || {}), draftKey: preset ? null : 'payment',
     fields: [
-      { name: 'Type', label: 'Entry Type', type: 'select', options: [{ v: 'Payment', l: 'Payment against expense' }, { v: 'Advance', l: 'Advance to party' }, { v: 'Receipt', l: 'Receipt (funds received)' }, { v: 'Transfer', l: 'Transfer between accounts' }], required: true },
+      { name: 'Type', label: 'Entry Type', type: 'select', options: [{ v: 'Advance', l: 'Payment to party (settles bills by itself)' }, { v: 'Payment', l: 'Payment against one expense' }, { v: 'Receipt', l: 'Receipt (funds received)' }, { v: 'Transfer', l: 'Transfer between accounts' }], required: true },
       { name: 'PaymentDate', label: 'Date', type: 'date', required: true, maxToday: true },
       { name: 'RefID', label: 'Expense to Pay', type: 'select', wide: true, required: true, showIf: v => v.Type === 'Payment', options: pay.map(p => ({ v: p.id, l: p.id + ' · ' + (p.party || 'No party') + ' · Balance ' + money(p.balance) })) },
       { name: 'info', type: 'info', showIf: v => v.Type === 'Payment' && !!exp(v.RefID), compute: v => { const e = exp(v.RefID); return e ? e.description + ' — Balance payable ' + money(e.balance) + (e.advanceBal > 0 ? ' · Advance available ' + money(e.advanceBal) : '') : ''; } },
@@ -1618,17 +1631,17 @@ async function paymentForm(preset, done) {
       if (v.Type === 'Transfer' && v.Account === v.ToAccount) return 'From and To accounts must be different';
       return null;
     },
-    onSubmit: async (v, btn, rk) => { await api('savePayment', { record: v, requestKey: rk }); toast('Payment saved'); done(); }
+    onSubmit: async (v, btn, rk) => { const res = await api('savePayment', { record: v, requestKey: rk }); toast(savedMsg('Payment saved', res)); done(); }
   });
 }
 VIEWS.payments = page => {
   const lv = listView(page, {
     entity: 'payments', dates: true, canExport: can('payments', 'export'), addLabel: 'New Entry', onAdd: can('payments', 'create') ? () => paymentForm(null, () => lv.reload()) : null,
     filters: [{ k: 'Type', label: 'Type', options: S.paymentTypes }, { k: 'Account', label: 'Account', options: cfgVals('Account') }],
-    cols: [{ k: 'PaymentID', label: 'ID' }, { k: 'PaymentDate', label: 'Date', fmt: fmtDate }, { k: 'Type', label: 'Type' }, { k: 'PartyName', label: 'Party' }, { k: 'RefID', label: 'Against' },
+    cols: [{ k: 'PaymentID', label: 'ID' }, { k: 'PaymentDate', label: 'Date', fmt: fmtDate }, { k: 'Type', label: 'Type', fmt: (v, r) => (r.Mode === S.adjMode ? 'Bill settled from advance' : (v === 'Advance' ? 'Payment to party' : (v === 'Payment' ? 'Payment against bill' : v))) }, { k: 'PartyName', label: 'Party' }, { k: 'RefID', label: 'Against' },
       { k: 'Mode', label: 'Mode' }, { k: 'Account', label: 'Account', fmt: (v, r) => r.Type === 'Transfer' ? v + ' → ' + r.ToAccount : v }, { k: 'ReferenceNo', label: 'Reference' },
       { k: 'Amount', label: 'Amount', num: true, html: v => money(v) }, { k: 'EnteredBy', label: 'Entered By', fmt: userName }],
-    actions: r => can('payments', 'delete') ? [{ label: 'Delete', danger: true, fn: x => removeRow('deletePayment', { id: x.PaymentID }, 'Delete payment ' + x.PaymentID + ' of ' + money(x.Amount) + '? The expense balance will be restored.', lv.reload) }] : []
+    actions: r => can('payments', 'delete') && r.Mode !== S.adjMode ? [{ label: 'Delete', danger: true, fn: x => removeRow('deletePayment', { id: x.PaymentID }, 'Delete payment ' + x.PaymentID + ' of ' + money(x.Amount) + '? Bills paid with it become unpaid again.', lv.reload) }] : []
   });
 };
 
