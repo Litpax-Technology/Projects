@@ -244,6 +244,7 @@ function logout(expired) {
 }
 function applyBoot(r) {
   S.me = r.me; S.cfg = r.config; S.modules = r.modules; S.packageModes = r.packageModes; S.paymentTypes = r.paymentTypes; S.adjMode = r.adjMode;
+  S.approval = r.approval !== false;                          // off = expenses count as soon as they are saved
   S.skew = r.serverMs ? r.serverMs - Date.now() : 0;      // phone clock vs server clock (for photo stamps)
   S.project = r.project; S.locations = r.locations; S.packages = r.packages; S.parties = r.parties; S.users = r.users; S.walletUsers = r.walletUsers || []; S.pending = r.pending;
   const initials = S.me.name.split(/\s+/).map(x => x[0] || '').slice(0, 2).join('').toUpperCase();
@@ -293,7 +294,7 @@ const NAV = [
   { id: 'packages', icon: 'package', label: 'Work Packages', show: () => can('packages', 'view') },
   { id: 'budget', icon: 'scale', label: 'Budget & BOQ', show: () => can('budget', 'view') },
   { id: 'expenses', icon: 'receipt', label: 'Expenses', show: () => can('expenses', 'view') },
-  { id: 'approvals', icon: 'circle-check-big', label: 'Approvals', show: () => can('expenses', 'approve') || can('budget', 'approve') || can('expenses', 'create') },
+  { id: 'approvals', icon: 'circle-check-big', label: 'Requests', show: () => can('expenses', 'approve') || can('budget', 'approve') || can('expenses', 'create') },
   { id: 'parties', icon: 'users', label: 'Parties', show: () => can('parties', 'view') },
   { id: 'payments', icon: 'wallet', label: 'Payments', show: () => can('payments', 'view') },
   { id: 'reports', icon: 'chart-column', label: 'Reports', show: () => can('reports', 'view') && !S.me.hideAmounts },
@@ -687,7 +688,7 @@ function renderDash(page, d, quiet) {
   const kpi = (icon, label, value, sub, link, fmt) => `<div class="kpi ${link ? 'link' : ''}" ${link ? `data-go="${link}"` : ''}><span class="kpi-ic">${ic(icon)}</span><div class="k-label">${esc(label)}</div><div class="k-value" data-count="${Number(value) || 0}" data-fmt="${fmt || 'int'}">${esc(fmt === 'money' ? money(value) : value)}</div>${sub ? `<div class="k-sub">${esc(sub)}</div>` : ''}</div>`;
   const pkTotal = Object.keys(d.packageStatus).reduce((a, k) => a + d.packageStatus[k], 0);
   const pkSub = Object.keys(d.packageStatus).map(k => d.packageStatus[k] + ' ' + k.toLowerCase()).join(', ') || 'None created yet';
-  const kApprovals = kpi('circle-check-big', 'Pending approvals', d.pending, 'Waiting for your action', 'approvals');
+  const kApprovals = kpi('circle-check-big', 'Pending requests', d.pending, 'Waiting for your action', 'approvals');
   const kPackages = kpi('package', 'Work packages', pkTotal, pkSub, can('packages', 'view') ? 'packages' : '');
   if (d.limited) {
     page.innerHTML = `<div class="kpis">${kApprovals}${kPackages}</div>`;
@@ -701,9 +702,9 @@ function renderDash(page, d, quiet) {
             <div class="ring-txt"><b>${Math.round(d.pct)}%</b><span>budget used</span></div></div>
           <div class="hero-stats"><h3>Budget position</h3>
             <div class="stat-line"><span>Total budget</span><b data-count="${d.budget}" data-fmt="money">${money(d.budget)}</b></div>
-            <div class="stat-line"><span>Actual cost (approved)</span><b data-count="${d.actual}" data-fmt="money">${money(d.actual)}</b></div>
+            <div class="stat-line"><span>Actual cost</span><b data-count="${d.actual}" data-fmt="money">${money(d.actual)}</b></div>
             <div class="stat-line"><span>Balance</span><b style="${d.balance < 0 ? 'color:var(--bad)' : ''}">${money(d.balance)}</b></div>
-            <div class="stat-line"><span>Awaiting approval</span><b>${money(d.awaitingApproval)}</b></div>
+            ${S.approval || d.awaitingApproval ? `<div class="stat-line"><span>Awaiting approval</span><b>${money(d.awaitingApproval)}</b></div>` : ''}
           </div>
         </div>
         <div class="kpis">
@@ -717,12 +718,12 @@ function renderDash(page, d, quiet) {
           const p = c.budget > 0 ? c.actual / c.budget * 100 : (c.actual > 0 ? 100 : 0);
           return `<div class="bar-row"><div class="bar-top"><span>${esc(c.category)}</span><span class="muted">${money(c.actual)} of ${money(c.budget)}</span></div><div class="bar ${c.actual > c.budget ? 'over' : ''}"><i style="width:${Math.min(100, p).toFixed(1)}%"></i></div></div>`;
         }).join('') : '<p class="muted">Add BOQ items to see the budget here.</p>'}</div>
-        <div class="card"><h3>Approved cost, last 6 months</h3>${window.Chart ? '<div class="chart-box"><canvas id="monthChart"></canvas></div>' :
+        <div class="card"><h3>Project cost, last 6 months</h3>${window.Chart ? '<div class="chart-box"><canvas id="monthChart"></canvas></div>' :
           `<div class="cols">${d.months.map(m => `<div class="col"><span>${m.amount ? compact(m.amount) : ''}</span><i style="height:${(m.amount / maxM * 100).toFixed(1)}%"></i><span>${esc(monthLabel(m.month))}</span></div>`).join('')}</div>`}</div>
       </div>
       <div class="grid2">
         <div class="card"><h3>Cash and bank balances</h3>${d.accounts.map(a => `<div class="list-row"><span>${esc(a.account)}</span><span class="num"><b>${money(a.balance)}</b></span></div>`).join('') || '<p class="muted">No accounts are set up yet.</p>'}</div>
-        <div class="card"><h3>Recent expenses</h3>${d.recent.length ? d.recent.map(r => `<div class="list-row"><span>${esc(r.category)}<small>${esc(fmtDate(r.date))}${r.party ? ', ' + esc(r.party) : ''}</small></span><span class="num"><b>${money(r.total)}</b>${badge(r.status)}</span></div>`).join('') : '<p class="muted">No expenses have been entered yet.</p>'}</div>
+        <div class="card"><h3>Recent expenses</h3>${d.recent.length ? d.recent.map(r => `<div class="list-row"><span>${esc(r.category)}<small>${esc(fmtDate(r.date))}${r.party ? ', ' + esc(r.party) : ''}</small></span><span class="num"><b>${money(r.total)}</b>${!S.approval && r.status === 'Approved' ? '' : badge(r.status)}</span></div>`).join('') : '<p class="muted">No expenses have been entered yet.</p>'}</div>
       </div>`;
     const cv = $('#monthChart', page);
     if (cv && window.Chart) {
@@ -844,8 +845,8 @@ VIEWS.budget = page => {
           title: 'Request Budget Revision',
           fields: [{ name: 'Category', label: 'Budget Category', type: 'select', options: cfgVals('BudgetCategory'), required: true }, { name: 'NewAmount', label: 'New Budget for this Category', type: 'number', required: true },
             { name: 'Reason', label: 'Reason', type: 'textarea', required: true }],
-          buttons: [{ label: 'Send for Approval', primary: true }],
-          onSubmit: async v => { await api('requestRevision', v); toast('Revision sent for approval'); await refreshBoot(); lv.reload(); }
+          buttons: [{ label: !S.approval && S.me.isSystem ? 'Save' : 'Send for Approval', primary: true }],
+          onSubmit: async v => { await api('requestRevision', v); toast(!S.approval && S.me.isSystem ? 'Budget revised' : 'Revision sent for approval'); await refreshBoot(); lv.reload(); }
         }) : null,
         filters: [{ k: 'Status', label: 'Status', options: ['Pending', 'Approved', 'Rejected'] }],
         cols: [{ k: 'RevisionNo', label: 'No.' }, { k: 'Category', label: 'Category' }, mcol('OldAmount', 'Old Budget'), mcol('NewAmount', 'New Budget'), { k: 'Reason', label: 'Reason', wrap: true },
@@ -857,6 +858,8 @@ VIEWS.budget = page => {
 
 /* ---------------- Expenses ---------------- */
 function expenseForm(row, done) {
+  const payHere = !S.approval && can('payments', 'create'), sumOf = v => Math.round(((Number(v.BaseAmount) || 0) + (Number(v.TaxAmount) || 0)) * 100) / 100;
+  const paidOf = v => (v.PayType === 'full' ? sumOf(v) : (v.PayType === 'part' ? Number(v.PayNow) || 0 : 0)), paid = v => v.PayType === 'full' || v.PayType === 'part';
   const subs = cat => (S.cfg.SubCategory || []).filter(s => !s.parent || s.parent === cat).map(s => s.value);
   formModal({
     title: row ? 'Edit Expense ' + row.ExpenseID : 'New Expense', values: row || { ExpenseDate: today() }, editing: !!row, draftKey: 'expense',
@@ -874,21 +877,31 @@ function expenseForm(row, done) {
       { name: 'calc', type: 'info', compute: v => 'Total: ' + money((Number(v.BaseAmount) || 0) + (Number(v.TaxAmount) || 0)) },
       { name: 'InvoiceNo', label: 'Invoice / Bill No.', max: 60 }, { name: 'InvoiceDate', label: 'Invoice Date', type: 'date' },
       { name: 'BillLink', label: 'Bill / Receipt (photo or PDF)', type: 'file', wide: true, stamp: v => ['BILL · ' + (v.Category || ''), (v.InvoiceNo ? 'Inv ' + v.InvoiceNo : '') + (v.BaseAmount ? ' · ' + money(v.BaseAmount) : '')] }
-    ],
-    buttons: [{ label: 'Save Draft', submit: false }, { label: 'Submit for Approval', primary: true, submit: true }],
-    validate: v => v.ExpenseDate > today() ? 'Expense date cannot be in the future' : null,
+    ].concat(payHere ? [
+      { name: 'PayType', label: 'Payment', type: 'select', required: true, options: [{ v: 'full', l: 'Full amount paid now' }, { v: 'part', l: 'Part paid now' }, { v: 'later', l: 'Not paid yet (credit)' }] },
+      { name: 'PayNow', label: 'Amount paid now', type: 'number', required: true, positive: true, showIf: v => v.PayType === 'part' },
+      { name: 'PayMode', label: 'Payment mode', type: 'select', required: true, options: cfgVals('PaymentMode'), showIf: paid },
+      { name: 'PayAccount', label: 'Paid from account', type: 'select', required: true, options: cfgVals('Account'), showIf: paid },
+      { name: 'PayRef', label: 'Reference / UTR / Cheque No.', max: 80, showIf: paid },
+      { name: 'payInfo', type: 'info', showIf: v => !!v.PayType, compute: v => 'Paid now ' + money(paidOf(v)) + ' · Balance ' + money(sumOf(v) - paidOf(v)) }
+    ] : []),
+    buttons: S.approval ? [{ label: 'Save Draft', submit: false }, { label: 'Submit for Approval', primary: true, submit: true }] : [{ label: 'Save', primary: true, submit: true }],
+    validate: v => v.ExpenseDate > today() ? 'Expense date cannot be in the future' : (v.PayType === 'part' && v.PayNow >= sumOf(v) ? 'Part payment must be less than the total ' + money(sumOf(v)) : null),
     onSubmit: async (v, btn, rk) => {
-      await api('saveExpense', { record: Object.assign({ ExpenseID: row ? row.ExpenseID : '' }, v), submit: btn.submit, requestKey: rk });
-      toast(btn.submit ? 'Expense submitted for approval' : 'Draft saved');
+      const rec = { ExpenseID: row ? row.ExpenseID : '' };
+      Object.keys(v).forEach(k => { if (!/^Pay(Type|Now|Mode|Account|Ref)$/.test(k)) rec[k] = v[k]; });
+      const pay = payHere && paidOf(v) > 0 ? { Amount: paidOf(v), Mode: v.PayMode, Account: v.PayAccount, ReferenceNo: v.PayRef } : null;
+      await api('saveExpense', { record: rec, submit: btn.submit, pay: pay, requestKey: rk });
+      toast(!S.approval ? (pay ? 'Expense and payment saved' : 'Expense saved') : (btn.submit ? 'Expense submitted for approval' : 'Draft saved'));
       done();
     }
   });
 }
 VIEWS.expenses = page => {
-  const editable = r => (r.ApprovalStatus === 'Draft' || r.ApprovalStatus === 'Rejected') && can('expenses', 'edit') && r.Source !== 'Wallet' && !r.PurchaseID;
+  const editable = r => (S.approval ? r.ApprovalStatus === 'Draft' || r.ApprovalStatus === 'Rejected' : !(Number(r.PaidAmount) > 0)) && can('expenses', 'edit') && r.Source !== 'Wallet' && !r.PurchaseID;
   const lv = listView(page, {
     entity: 'expenses', dates: true, canExport: can('expenses', 'export'), addLabel: 'New Expense', onAdd: can('expenses', 'create') ? () => expenseForm(null, () => lv.reload()) : null,
-    filters: [{ k: 'ApprovalStatus', label: 'Approval', options: ['Draft', 'Submitted', 'Approved', 'Rejected'] }, { k: 'PaymentStatus', label: 'Payment', options: ['Unpaid', 'Partially Paid', 'Paid'] }, { k: 'Category', label: 'Category', options: cfgVals('BudgetCategory') }],
+    filters: (S.approval ? [{ k: 'ApprovalStatus', label: 'Approval', options: ['Draft', 'Submitted', 'Approved', 'Rejected'] }] : []).concat([{ k: 'PaymentStatus', label: 'Payment', options: ['Unpaid', 'Partially Paid', 'Paid'] }, { k: 'Category', label: 'Category', options: cfgVals('BudgetCategory') }]),
     cols: [
       { k: 'ExpenseID', label: 'Expense', html: (v, r) => `<b>${esc(v)}</b><small class="sub">${esc(fmtDate(r.ExpenseDate))}</small>` },
       { k: 'ExpenseDate', label: 'Date', csvOnly: true },
@@ -901,7 +914,7 @@ VIEWS.expenses = page => {
       { k: 'TotalAmount', label: 'Total', num: true, html: v => money(v) }, { k: 'PaidAmount', label: 'Paid', num: true, html: v => money(v) },
       { k: 'ApprovalStatus', label: 'Status', html: (v, r) => {
         const part = r.Source === 'Wallet' && v === 'Approved' && r.ApprovedAmount !== '' && Number(r.ApprovedAmount) < Number(r.TotalAmount) - 0.005;
-        return `<span class="badges">${badge(part ? 'Partially Approved' : v)}${r.Source === 'Wallet' ? '<span class="badge">PM Wallet</span>' : (v === 'Approved' ? badge(r.PaymentStatus) : '')}</span>` +
+        return `<span class="badges">${!S.approval && v === 'Approved' && !part ? '' : badge(part ? 'Partially Approved' : v)}${r.Source === 'Wallet' ? '<span class="badge">PM Wallet</span>' : (v === 'Approved' ? badge(r.PaymentStatus) : '')}</span>` +
           (r.ApprovalNote ? `<small class="sub">${esc(r.ApprovalNote)}</small>` : (v === 'Rejected' && r.RejectReason ? `<small class="sub">${esc(r.RejectReason)}</small>` : ''));
       } },
       { k: 'PaymentStatus', label: 'Payment', csvOnly: true }, { k: 'RejectReason', label: 'Reject Reason', csvOnly: true },
@@ -911,12 +924,12 @@ VIEWS.expenses = page => {
       if (r.BillLink) a.push({ label: 'Bill', fn: x => window.open(x.BillLink, '_blank', 'noopener') });
       if (editable(r)) a.push({ label: 'Edit', fn: x => expenseForm(x, () => lv.reload()) });
       if (r.ApprovalStatus === 'Approved' && r.PaymentStatus !== 'Paid' && can('payments', 'create')) a.push({ label: 'Pay', fn: x => paymentForm({ Type: 'Payment', RefID: x.ExpenseID }, () => lv.reload()) });
-      if (r.ApprovalStatus === 'Approved' && S.me.isSystem && (r.Source === 'Wallet' || !(Number(r.PaidAmount) > 0))) a.push({ label: 'Reopen', fn: async x => {
+      if (S.approval && r.ApprovalStatus === 'Approved' && S.me.isSystem && (r.Source === 'Wallet' || !(Number(r.PaidAmount) > 0))) a.push({ label: 'Reopen', fn: async x => {
         const reason = await confirmBox('Reopen Expense', 'This sends ' + x.ExpenseID + (x.Source === 'Wallet' ? ' back to Approvals' : ' back for correction') + ' and removes it from actual cost.', { input: 'Reason', yes: 'Reopen' });
         if (!reason) return;
         try { await api('reopenExpense', { id: x.ExpenseID, reason: reason }); toast('Expense reopened'); lv.reload(); } catch (e) { toast(e.message, false); }
       } });
-      if (r.ApprovalStatus !== 'Approved' && can('expenses', 'delete')) a.push({ label: 'Delete', danger: true, fn: x => removeRow('deleteExpense', { id: x.ExpenseID }, 'Delete expense ' + x.ExpenseID + '?', lv.reload) });
+      if (S.approval ? r.ApprovalStatus !== 'Approved' && can('expenses', 'delete') : (r.Source === 'Wallet' ? S.me.isSystem : can('expenses', 'delete') && !(Number(r.PaidAmount) > 0))) a.push({ label: 'Delete', danger: true, fn: x => removeRow('deleteExpense', { id: x.ExpenseID }, 'Delete expense ' + x.ExpenseID + '?', lv.reload) });
       return a;
     }
   });
@@ -934,7 +947,7 @@ VIEWS.approvals = async page => {
   let r;
   try { r = await api('listApprovals'); } catch (e) { page.innerHTML = errorBox(e.message); $('[data-retry]', page).onclick = () => VIEWS.approvals(page); return; }
   S.pending = r.rows.filter(x => x.canAct).length; buildNav();
-  if (!r.rows.length) { page.innerHTML = emptyBox('Nothing is waiting for approval', 'New requests will appear here.', 'circle-check-big'); return; }
+  if (!r.rows.length) { page.innerHTML = emptyBox('No pending requests', 'New requests will appear here.', 'circle-check-big'); return; }
   page.innerHTML = r.rows.map((a, i) => `<div class="card ap-card fade-in">
       <div class="ap-main"><b>${esc(a.title)}</b> <span class="badge info">${esc(a.type === 'Expense' ? (a.source === 'Wallet' ? 'PM Wallet · ' : '') + a.entityId : (a.type === 'FundRequest' ? 'Fund Request · ' + a.entityId : 'Budget'))}</span>
         ${a.bill ? billLines(a.bill) + `<div class="muted">${a.bill.id}${a.bill.paidOther > 0 ? ' · Paid earlier ' + money(a.bill.paidOther) : ''} · This payment <b>${money(a.amount)}</b>${a.bill.balance > 0 ? ' · Still to pay ' + money(a.bill.balance) : ' · Bill fully paid'}</div>` : `<div>${esc(a.detail)}${qtyLine(a.qty, a.unit, a.rate)}</div>`}
@@ -1023,7 +1036,7 @@ async function billForm(b, done) {
     onSubmit: async (v, btn, rk) => {
       const pay = paidOf(v);
       await api('savePurchase', { record: { replaceId: b ? b.id : '', PurchaseDate: v.PurchaseDate, PartyID: v.PartyID, InvoiceNo: v.InvoiceNo, LocationID: v.LocationID, Lines: v.Lines, TaxAmount: v.TaxAmount, OtherAmount: v.OtherAmount, Photos: v.Photos, Remarks: v.Remarks, Pay: pay }, requestKey: rk });
-      toast(pay > 0 ? 'Bill saved, stock added, payment sent for approval' : 'Bill saved and stock added'); done();
+      toast(pay > 0 ? 'Bill saved, stock added, payment ' + (S.approval ? 'sent for approval' : 'recorded') : 'Bill saved and stock added'); done();
     }
   });
 }
@@ -1041,8 +1054,8 @@ function billPayForm(b, done) {
       { name: 'referenceNo', label: 'Reference / UTR / Cheque No.', max: 80 }
     ]).concat([{ name: 'photos', label: 'Receipt photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true, stamp: v => ['PAYMENT · ' + b.party, b.id + (v.amount ? ' · ' + money(v.amount) : '')] }]),
     validate: v => (v.amount > b.balance + 0.005 ? 'Only ' + money(b.balance) + ' is left to pay' : null),
-    buttons: [{ label: pm ? 'Send for approval' : 'Save payment', primary: true }],
-    onSubmit: async (v, btn, rk) => { await api('payPurchase', Object.assign({ id: b.id, requestKey: rk }, v)); toast(pm ? 'Payment sent to the owners for approval' : 'Payment saved'); done(); }
+    buttons: [{ label: pm && S.approval ? 'Send for approval' : 'Save payment', primary: true }],
+    onSubmit: async (v, btn, rk) => { await api('payPurchase', Object.assign({ id: b.id, requestKey: rk }, v)); toast(pm && S.approval ? 'Payment sent to the owners for approval' : 'Payment saved'); done(); }
   });
 }
 let billShow = 'all';
@@ -1057,7 +1070,7 @@ VIEWS.bills = async page => {
       <b>To pay: ${money(r.due)}</b><span class="spacer"></span><button class="btn btn-ghost" id="bCsv" type="button">${ic('download')}CSV</button>${entry ? `<button class="btn btn-primary" id="bAdd" type="button">${ic('plus')}Material Bill</button>` : ''}</div>
     <div class="card"><div id="bRows"></div></div>`;
   const view = b => modal(b.id + ' — ' + b.party, `<p class="muted">${esc(fmtDate(b.date))}${b.invoiceNo ? ' · Bill ' + esc(b.invoiceNo) : ''}${b.location ? ' · ' + esc(b.location) : ''} · Entered by ${esc(b.by)}</p>${billLines(b)}
-    <h3 class="bl-h">Payments</h3>${b.payments.length ? b.payments.map(p => `<div class="list-row"><span>${esc(p.id)} · ${esc(p.from)}<small>${esc(fmtDate(p.date))}</small>${billChips(p.bills)}</span><span class="num"><b>${money(p.amount)}</b>${badge(p.status)}</span></div>`).join('') : '<p class="muted">Not paid yet.</p>'}
+    <h3 class="bl-h">Payments</h3>${b.payments.length ? b.payments.map(p => `<div class="list-row"><span>${esc(p.id)} · ${esc(p.from)}<small>${esc(fmtDate(p.date))}</small>${billChips(p.bills)}</span><span class="num"><b>${money(p.amount)}</b>${!S.approval && p.status === 'Approved' ? '' : badge(p.status)}</span></div>`).join('') : '<p class="muted">Not paid yet.</p>'}
     <div class="bl"><div class="bl-row tot"><span>Balance to pay</span><b>${money(b.balance)}</b></div></div>${b.remarks ? `<p>${esc(b.remarks)}</p>` : ''}${billChips(b.photos)}`);
   const acts = b => [{ label: 'Details', fn: view }].concat(b.balance > 0.005 && (isPM() || canPayDirect()) ? [{ label: 'Pay', fn: x => billPayForm(x, reload) }] : [], b.canEdit ? [{ label: 'Edit', fn: x => billForm(x, reload) }] : [],
     b.canDelete ? [{ label: 'Delete', danger: true, fn: x => removeRow('deletePurchase', { id: x.id }, 'Delete ' + x.id + '? Its stock' + (x.payments.length ? ' and payment' : '') + ' will also be removed.', reload) }] : []);
@@ -1109,11 +1122,11 @@ function walletExpenseForm(row, done, past) {
       const p = (past || []).find(x => x.partyId && x.partyId === v.PartyID && !x.machineId && !x.purchaseId); if (!p) return;
       set('Category', p.category); set('SubCategory', p.subCategory); if (!v.LocationID) set('LocationID', p.locationId);
     },
-    buttons: [{ label: row ? 'Save & Resend' : 'Submit', primary: true }],
+    buttons: [{ label: !S.approval ? 'Save' : (row ? 'Save & Resend' : 'Submit'), primary: true }],
     validate: v => v.ExpenseDate > today() ? 'Date cannot be in the future' : (walletItems(v.Category).length && !v.SubCategory ? 'Item is required' : null),
     onSubmit: async (v, btn, rk) => {
       await api('saveWalletExpense', { record: Object.assign({ ExpenseID: row ? row.id : '', MachineID: row ? row.machineId : '' }, v, { Amount: expAmt(v) }), requestKey: rk });
-      toast(row ? 'Expense updated' : 'Expense submitted for approval'); done();
+      toast(row ? 'Expense updated' : S.approval ? 'Expense submitted for approval' : 'Expense saved'); done();
     }
   });
 }
@@ -1168,24 +1181,26 @@ VIEWS.wallet = async page => {
       ${kpi('hand-coins', 'Received', s.received, s.byOwner.map(o => o.name + ': ' + money(o.amount)).join(' · ') || 'No funds yet')}
       ${kpi('receipt', 'Spent', s.spent, s.count + ' entries')}
       ${kpi('wallet', 'Balance in hand', s.balance, s.balance < 0 ? 'Spent more than received' : '', s.balance < 0 ? 'neg' : '')}
-      ${kpi('clock', 'Pending approval', s.pending)}
-      ${kpi('circle-check-big', 'Approved', s.approved)}
-      ${kpi('alert', 'Not approved', s.notApproved, 'Rejected + partial cuts', s.notApproved > 0 ? 'neg' : '')}
+      ${S.approval || s.pending ? kpi('clock', 'Pending approval', s.pending) : ''}
+      ${S.approval ? kpi('circle-check-big', 'Approved', s.approved) : ''}
+      ${S.approval || s.notApproved ? kpi('alert', 'Not approved', s.notApproved, 'Rejected + partial cuts', s.notApproved > 0 ? 'neg' : '') : ''}
     </div>
     <div class="card"><div class="card-head"><h3>Expenses</h3></div><div id="wExp"></div></div>
     <div class="card"><div class="card-head"><h3>Fund requests &amp; received</h3></div><div id="wFunds"></div></div>`;
   const wire = (host, rows, acts) => { host.onclick = e => { const a = e.target.closest('[data-i]'); if (a && acts) acts(rows[+a.dataset.i])[+a.dataset.j].fn(rows[+a.dataset.i]); }; };
-  const expActs = spender ? r => [].concat(r.canEdit ? [{ label: 'Edit', fn: x => walletExpenseForm(x, reload) }] : [], r.canCancel ? [{ label: 'Cancel', danger: true, fn: x => removeRow('cancelBillPayment', { id: x.id }, 'Cancel this payment of ' + money(x.total) + '? The bill ' + x.purchaseId + ' and its stock stay; the amount becomes unpaid.', reload) }] : []) : null;
+  const showSt = S.approval || w.expenses.some(e => e.status !== 'Approved');      // status columns only when they say something
+  const expActs = spender || S.me.isSystem ? r => [].concat(r.canEdit ? [{ label: 'Edit', fn: x => walletExpenseForm(x, reload) }] : [], r.canCancel ? [{ label: 'Cancel', danger: true, fn: x => removeRow('cancelBillPayment', { id: x.id }, 'Cancel this payment of ' + money(x.total) + '? The bill ' + x.purchaseId + ' and its stock stay; the amount becomes unpaid.', reload) }] : [],
+    r.canDelete ? [{ label: 'Delete', danger: true, fn: x => removeRow('deleteExpense', { id: x.id }, 'Delete ' + x.id + ' of ' + money(x.total) + '? The amount goes back to the wallet balance.', reload) }] : []) : null;
   const expHost = $('#wExp', page);
   expHost.innerHTML = w.expenses.length ? tableHtml([
     { k: 'id', label: 'Expense', html: (v, r) => `<b>${esc(v)}</b><small class="sub">${esc(fmtDate(r.date))}</small>` },
     { k: 'category', label: 'Item / Paid to', html: (v, r) => esc(v) + (r.subCategory ? ' · ' + esc(r.subCategory) : '') + `<small class="sub">${esc(r.paidTo)}${r.locationId ? ' · ' + esc(locName(r.locationId)) : ''}</small>` },
     { k: 'description', label: 'Paid against', wrap: true, html: (v, r) => esc(v) + qtyLine(r.qty, r.unit, r.rate) },
     { k: 'total', label: 'Amount', num: true, html: v => money(v) },
-    { k: 'approved', label: 'Approved', num: true, html: v => (v === '' ? '—' : money(v)) },
-    { k: 'status', label: 'Status', html: (v, r) => badge(v) + (r.actionBy ? `<small class="sub">by ${esc(r.actionBy)}</small>` : '') + (r.note ? `<small class="sub">${esc(r.note)}</small>` : '') },
+    { k: 'approved', label: 'Approved', num: true, st: 1, html: v => (v === '' ? '—' : money(v)) },
+    { k: 'status', label: 'Status', st: 1, html: (v, r) => badge(v) + (r.actionBy ? `<small class="sub">by ${esc(r.actionBy)}</small>` : '') + (r.note ? `<small class="sub">${esc(r.note)}</small>` : '') },
     { k: 'bills', label: 'Bills', html: v => billChips(v) }
-  ], w.expenses, expActs) : '<p class="muted">No expenses yet.</p>';
+  ].filter(c => showSt || !c.st), w.expenses, expActs) : '<p class="muted">No expenses yet.</p>';
   wire(expHost, w.expenses, expActs);
   const fundActs = (S.me.isSystem || spender) ? r => [].concat(
     r.canCancel ? [{ label: 'Cancel', danger: true, fn: x => removeRow('deleteFund', { id: x.id }, 'Cancel fund request ' + x.id + ' of ' + money(x.requested) + '?', reload) }] : [],
@@ -1283,11 +1298,11 @@ function machinePayForm(m, done) {
       { name: 'Description', label: 'Description', type: 'textarea', required: true },
       { name: 'BillLinks', label: 'Bill / receipt photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true, stamp: v => ['PAYMENT · ' + m.name, nameOf(S.parties, v.PartyID) + (v.Amount ? ' · ' + money(v.Amount) : '')] }
     ],
-    buttons: [{ label: 'Submit for approval', primary: true }],
+    buttons: [{ label: S.approval ? 'Submit for approval' : 'Save payment', primary: true }],
     validate: v => (v.Amount > m.balance + 0.005 ? 'Balance payable is only ' + money(m.balance) : null),
     onSubmit: async (v, b, rk) => {
       await api('saveWalletExpense', { record: Object.assign({ ExpenseID: '', MachineID: m.id, Category: 'Plant & Equipment', SubCategory: m.item }, v), requestKey: rk });
-      toast('Payment sent to the owners for approval'); done();
+      toast(S.approval ? 'Payment sent to the owners for approval' : 'Payment saved'); done();
     }
   });
 }
@@ -1640,6 +1655,9 @@ VIEWS.reports = page => {
     body.innerHTML = skeleton(5);
     try {
       const r = await api('report', { type: type, account: $('#rAcc', page).value, from: $('#rFrom', page).value, to: $('#rTo', page).value, location: $('#rLoc', page).value, category: $('#rCat', page).value });
+      if (!S.approval && r.rows.length && 'NotApproved' in r.rows[0] && !r.rows.some(x => x.Pending || x.NotApproved)) r.rows = r.rows.map(x => {
+        const o = {}; Object.keys(x).forEach(k => { if (['Approved', 'Pending', 'NotApproved'].indexOf(k) === -1) o[k === 'Claim' ? 'Amount' : k] = x[k]; }); return o;      // one amount is enough without approvals
+      });
       const keys = r.rows.length ? Object.keys(r.rows[0]) : [];
       last = { rows: r.rows, keys: keys, type: type };
       const isNum = k => typeof r.rows[0][k] === 'number';
