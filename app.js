@@ -64,7 +64,7 @@ const ic = n => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="current
 /* ---- Fast data: recent read results are remembered so pages open instantly.
         Any change (save / approve / delete / payment …) clears everything,
         so a page never shows figures from before that change. ---- */
-const READS = { bootstrap: 1, dashboard: 1, list: 1, listApprovals: 1, partyLedger: 1, payables: 1, report: 1, wallet: 1 };
+const READS = { bootstrap: 1, dashboard: 1, list: 1, listApprovals: 1, partyLedger: 1, payables: 1, report: 1, wallet: 1, machines: 1, store: 1, dailyWork: 1, scrap: 1 };
 const DC = new Map(), DC_TTL = 5 * 60 * 1000;
 let DC_GEN = 0;
 const dcKey = (action, data) => action + '|' + JSON.stringify(data || {});
@@ -327,7 +327,7 @@ function stampTime() {
 function openCamera(lines) {
   return new Promise((resolve, reject) => {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return reject(new Error('The camera is not available on this phone / browser. Open the app in Chrome.'));
-    const m = modal('Photo lo', `<div class="cam"><video playsinline autoplay muted></video><img class="hidden" alt="Captured photo"></div><div class="err cam-err" role="alert"></div>`,
+    const m = modal('Take photo', `<div class="cam"><video playsinline autoplay muted></video><img class="hidden" alt="Captured photo"></div><div class="err cam-err" role="alert"></div>`,
       `<button class="btn btn-ghost" type="button" data-c="flip">Switch camera</button><button class="btn btn-ghost hidden" type="button" data-c="retake">Retake</button>` +
       `<button class="btn btn-primary" type="button" data-c="snap">${ic('camera')}Capture</button><button class="btn btn-primary hidden" type="button" data-c="use">Use this photo</button>`, 'narrow cam-modal');
     const video = $('video', m.el), img = $('img', m.el), btn = k => $(`[data-c="${k}"]`, m.el);
@@ -371,6 +371,21 @@ function optHtml(options, val, placeholder) {
   if (val !== '' && val != null && !list.some(o => String(o.v) === String(val))) list.push({ v: val, l: val });
   return `<option value="">${esc(placeholder || 'Select')}</option>` + list.map(o => `<option value="${esc(o.v)}" ${String(o.v) === String(val) ? 'selected' : ''}>${esc(o.l)}</option>`).join('');
 }
+/* ---- Party dropdown: the usual type for this form comes first, "+ New party" adds without leaving the form ---- */
+const partyOpts = first => S.parties.slice().sort((a, b) => ((b.type === first) - (a.type === first)) || a.name.localeCompare(b.name)).map(p => ({ v: p.id, l: p.name + ' (' + p.type + ')' }));
+const canAddParty = () => canEntry() || can('parties', 'create');
+function quickPartyForm(type, done) {
+  const types = cfgVals('PartyType');
+  formModal({
+    title: 'New party', cls: 'narrow', values: { PartyType: types.indexOf(type) > -1 ? type : '' },
+    fields: [{ name: 'Name', label: 'Name', required: true, wide: true }, { name: 'PartyType', label: 'Type', type: 'select', required: true, options: types }, { name: 'Phone', label: 'Phone', max: 20 }],
+    onSubmit: async v => {
+      const r = await api('quickParty', v);
+      if (!S.parties.some(p => p.id === r.party.id)) S.parties.push(r.party);
+      toast(r.existing ? 'Already in the list — selected' : 'Party added'); done(r.party);
+    }
+  });
+}
 function formModal(o) {
   const isNew = !o.values || !o.editing;
   const dKey = o.draftKey && isNew ? 'draft_' + o.draftKey : null;
@@ -391,7 +406,8 @@ function formModal(o) {
       `<button class="btn btn-ghost sm" type="button" data-addrow="${f.name}">${ic('plus')}${esc(f.addLabel || 'Add row')}</button>${f.hint ? `<small class="muted">${esc(f.hint)}</small>` : ''}</div>`;
     if (f.type === 'checkbox') return `<label class="field check ${f.wide ? 'wide' : ''}" data-f="${f.name}"><input type="checkbox" name="${f.name}" ${v === true || v === 'TRUE' ? 'checked' : ''}>${lbl}</label>`;
     let inp;
-    if (f.type === 'select') inp = `<select class="input" name="${f.name}">${optHtml(f.optionsFn ? f.optionsFn(vals) : f.options, v, f.placeholder)}</select>`;
+    if (f.type === 'select') inp = `<select class="input" name="${f.name}">${optHtml(f.party ? partyOpts(f.party) : (f.optionsFn ? f.optionsFn(vals) : f.options), v, f.placeholder)}</select>` +
+      (f.party && canAddParty() ? `<button class="btn-link" type="button" data-addparty="${f.name}">+ New party</button>` : '');
     else if (f.type === 'textarea') inp = `<textarea class="input" name="${f.name}" maxlength="500">${esc(v)}</textarea>`;
     else if (f.type === 'file' || f.type === 'files') {
       const multi = f.type === 'files';
@@ -402,8 +418,8 @@ function formModal(o) {
         `</div><div class="cam-thumbs" data-thumbs="${f.name}"></div>${saved}`;
     }
     else inp = `<input class="input" type="${f.type || 'text'}" name="${f.name}" value="${esc(v)}" ${f.type === 'number' ? 'step="any" min="0" inputmode="decimal"' : ''} ${f.type === 'date' && f.maxToday ? `max="${today()}"` : ''} ${f.type === 'password' ? 'inputmode="numeric" autocomplete="new-password"' : ''} maxlength="${f.max || 200}">`;
-    const tag = f.type === 'file' || f.type === 'files' ? 'div' : 'label';
-    return `<${tag} class="field ${f.wide || f.type === 'textarea' || tag === 'div' ? 'wide' : ''}" data-f="${f.name}">${lbl}${inp}${f.hint ? `<small class="muted">${esc(f.hint)}</small>` : ''}</${tag}>`;
+    const tag = f.type === 'file' || f.type === 'files' || f.party ? 'div' : 'label';
+    return `<${tag} class="field ${f.wide || f.type === 'textarea' || (tag === 'div' && !f.party) ? 'wide' : ''}" data-f="${f.name}">${lbl}${inp}${f.hint ? `<small class="muted">${esc(f.hint)}</small>` : ''}</${tag}>`;
   };
 
   const m = modal(o.title,
@@ -431,7 +447,10 @@ function formModal(o) {
     });
     return out;
   };
-  const setValue = (name, v) => { const el = form.elements[name]; if (el) el.value = v == null ? '' : v; };
+  const setValue = (name, v) => {
+    const el = form.elements[name]; if (el) el.value = v == null ? '' : v;
+    o.fields.filter(f => f.dependsOn === name).forEach(f => { form.elements[f.name].innerHTML = optHtml(f.optionsFn(collect()), '', f.placeholder); });
+  };
   const sync = changed => {
     let v = collect();
     o.fields.forEach(f => {
@@ -460,6 +479,11 @@ function formModal(o) {
   form.addEventListener('click', async e => {
     const ar = e.target.closest('[data-addrow]');
     if (ar) { const fr = o.fields.find(x => x.name === ar.dataset.addrow); $(`[data-rows="${fr.name}"]`, form).insertAdjacentHTML('beforeend', rowHtml(fr, {})); return; }
+    const np = e.target.closest('[data-addparty]');
+    if (np) {
+      const pf = o.fields.find(x => x.name === np.dataset.addparty);
+      return quickPartyForm(pf.party, p => { form.elements[pf.name].innerHTML = optHtml(partyOpts(pf.party), p.id, pf.placeholder); sync(pf.name); });
+    }
     const rr = e.target.closest('[data-rmrow]');
     if (rr) { rr.closest('.row-item').remove(); return; }
     const rm = e.target.closest('[data-rm]');
@@ -827,7 +851,7 @@ function expenseForm(row, done) {
       { name: 'SubCategory', label: 'Sub-category', type: 'select', dependsOn: 'Category', optionsFn: v => subs(v.Category) },
       { name: 'PackageID', label: 'Work Package', type: 'select', options: S.packages.map(p => ({ v: p.id, l: p.name })), placeholder: 'Not linked' },
       { name: 'LocationID', label: 'Location', type: 'select', options: S.locations.map(l => ({ v: l.LocationID, l: l.DisplayName })), placeholder: 'Whole site' },
-      { name: 'PartyID', label: 'Party', type: 'select', options: S.parties.map(p => ({ v: p.id, l: p.name + ' (' + p.type + ')' })), placeholder: 'No party' },
+      { name: 'PartyID', label: 'Party', type: 'select', party: 'Supplier', placeholder: 'No party' },
       { name: 'PaidTo', label: 'Paid To (if no party)', showIf: v => !v.PartyID },
       { name: 'Description', label: 'Description', type: 'textarea', required: true },
       { name: 'BaseAmount', label: 'Amount (before tax)', type: 'number', required: true, positive: true },
@@ -871,8 +895,8 @@ VIEWS.expenses = page => {
       if (r.BillLink) a.push({ label: 'Bill', fn: x => window.open(x.BillLink, '_blank', 'noopener') });
       if (editable(r)) a.push({ label: 'Edit', fn: x => expenseForm(x, () => lv.reload()) });
       if (r.ApprovalStatus === 'Approved' && r.PaymentStatus !== 'Paid' && can('payments', 'create')) a.push({ label: 'Pay', fn: x => paymentForm({ Type: 'Payment', RefID: x.ExpenseID }, () => lv.reload()) });
-      if (r.ApprovalStatus === 'Approved' && S.me.isSystem && !(Number(r.PaidAmount) > 0)) a.push({ label: 'Reopen', fn: async x => {
-        const reason = await confirmBox('Reopen Expense', 'This sends ' + x.ExpenseID + ' back for correction and removes it from actual cost.', { input: 'Reason', yes: 'Reopen' });
+      if (r.ApprovalStatus === 'Approved' && S.me.isSystem && (r.Source === 'Wallet' || !(Number(r.PaidAmount) > 0))) a.push({ label: 'Reopen', fn: async x => {
+        const reason = await confirmBox('Reopen Expense', 'This sends ' + x.ExpenseID + (x.Source === 'Wallet' ? ' back to Approvals' : ' back for correction') + ' and removes it from actual cost.', { input: 'Reason', yes: 'Reopen' });
         if (!reason) return;
         try { await api('reopenExpense', { id: x.ExpenseID, reason: reason }); toast('Expense reopened'); lv.reload(); } catch (e) { toast(e.message, false); }
       } });
@@ -913,12 +937,12 @@ VIEWS.approvals = async page => {
       title: (part ? 'Partial Approve — ' : 'Approve — ') + a.entityId, cls: 'narrow',
       fields: [{ name: 'claim', type: 'info', compute: () => (fund ? 'Requested: ' : 'Claimed: ') + money(a.amount) }]
         .concat(part ? [{ name: 'approvedAmount', label: fund ? 'Amount to give' : 'Approved Amount', type: 'number', required: true, positive: true, wide: true }] : [])
-        .concat(fund ? [{ name: 'mode', label: 'Payment Mode', type: 'select', required: true, options: cfgVals('PaymentMode'), wide: true }] : [])
+        .concat(fund ? [{ name: 'mode', label: 'Payment Mode', type: 'select', required: true, options: cfgVals('PaymentMode'), wide: true }, accField('account')] : [])
         .concat([{ name: 'remarks', label: part ? 'Reason' : 'Remarks', type: 'textarea', required: part }]),
       buttons: [{ label: part ? 'Partial Approve' : 'Approve', primary: true }],
       validate: v => part && v.approvedAmount >= Number(a.amount) ? 'Amount must be less than ' + money(a.amount) : null,
       onSubmit: async v => {
-        await api('actApproval', { id: a.id, decision: decision, approvedAmount: v.approvedAmount, mode: v.mode, remarks: v.remarks });
+        await api('actApproval', { id: a.id, decision: decision, approvedAmount: v.approvedAmount, mode: v.mode, account: v.account, remarks: v.remarks });
         toast(part ? 'Partially approved' : 'Approved'); VIEWS.approvals(page);
       }
     });
@@ -929,22 +953,28 @@ VIEWS.approvals = async page => {
 /* ---------------- PM Wallet: owner gives fund → PM spends → owner approves ---------------- */
 let walletPick = '';
 const walletItems = cat => (S.cfg.SubCategory || []).filter(s => !s.parent || s.parent === cat).map(s => s.value);
-function walletExpenseForm(row, done) {
+const accField = name => ({ name: name, label: 'Paid from account', type: 'select', options: cfgVals('Account'), placeholder: 'Own money (not from these accounts)', wide: true });
+function walletExpenseForm(row, done, past) {
   formModal({
     title: row ? 'Edit Expense ' + row.id : 'New Expense',
-    values: row ? { ExpenseDate: row.date, Amount: row.total, Category: row.category, SubCategory: row.subCategory, LocationID: row.locationId, PaidTo: row.paidTo, Description: row.description, BillLinks: row.bills } : { ExpenseDate: today() },
+    values: row ? { ExpenseDate: row.date, Amount: row.total, Category: row.category, SubCategory: row.subCategory, LocationID: row.locationId, PartyID: row.partyId, Description: row.description, BillLinks: row.bills } : { ExpenseDate: today() },
     editing: !!row, draftKey: 'walletExpense',
     fields: [
       { name: 'ExpenseDate', label: 'Date', type: 'date', required: true, maxToday: true },
+      { name: 'PartyID', label: 'Paid To', type: 'select', required: true, party: 'Supplier', placeholder: 'Select party', hint: row && !row.partyId ? 'Entered earlier as: ' + row.paidTo : '' },
       { name: 'Amount', label: 'Amount', type: 'number', required: true, positive: true },
       { name: 'Category', label: 'Category', type: 'select', options: cfgVals('BudgetCategory'), required: true },
       { name: 'SubCategory', label: 'Item (Cement, Steel…)', type: 'select', dependsOn: 'Category', optionsFn: v => walletItems(v.Category), placeholder: 'Select item' },
       { name: 'LocationID', label: 'Location', type: 'select', options: S.locations.map(l => ({ v: l.LocationID, l: l.DisplayName })), required: S.locations.length > 0 },
-      { name: 'PaidTo', label: 'Paid To', required: true, max: 120 },
       { name: 'Description', label: 'Description', type: 'textarea', required: true },
       { name: 'BillLinks', label: 'Bill photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true, hint: 'Take a photo with the camera or choose from the gallery — up to 5.',
-        stamp: v => ['BILL · ' + (v.SubCategory || v.Category || ''), (v.PaidTo || '') + (v.Amount ? ' · ' + money(v.Amount) : ''), locName(v.LocationID)] }
+        stamp: v => ['BILL · ' + (v.SubCategory || v.Category || ''), nameOf(S.parties, v.PartyID) + (v.Amount ? ' · ' + money(v.Amount) : ''), locName(v.LocationID)] }
     ],
+    onChange: (v, set, changed) => {                 // party picked → fill category, item and location from the last entry of that party
+      if (changed !== 'PartyID' || v.Category) return;
+      const p = (past || []).find(x => x.partyId && x.partyId === v.PartyID && !x.machineId); if (!p) return;
+      set('Category', p.category); set('SubCategory', p.subCategory); if (!v.LocationID) set('LocationID', p.locationId);
+    },
     buttons: [{ label: row ? 'Save & Resend' : 'Submit', primary: true }],
     validate: v => v.ExpenseDate > today() ? 'Date cannot be in the future' : (walletItems(v.Category).length && !v.SubCategory ? 'Item is required' : null),
     onSubmit: async (v, btn, rk) => {
@@ -972,6 +1002,7 @@ function fundForm(userId, done) {
       { name: 'FundDate', label: 'Date', type: 'date', required: true, maxToday: true },
       { name: 'Amount', label: 'Amount', type: 'number', required: true, positive: true },
       { name: 'Mode', label: 'Mode', type: 'select', required: true, options: cfgVals('PaymentMode') },
+      accField('Account'),
       { name: 'Remarks', label: 'Remarks', type: 'textarea' },
       { name: 'by', type: 'info', compute: () => 'Given by: ' + S.me.name }
     ],
@@ -1024,7 +1055,7 @@ VIEWS.wallet = async page => {
   wire(expHost, w.expenses, expActs);
   const fundActs = (S.me.isSystem || spender) ? r => [].concat(
     r.canCancel ? [{ label: 'Cancel', danger: true, fn: x => removeRow('deleteFund', { id: x.id }, 'Cancel fund request ' + x.id + ' of ' + money(x.requested) + '?', reload) }] : [],
-    S.me.isSystem ? [{ label: 'Delete', danger: true, fn: x => removeRow('deleteFund', { id: x.id }, 'Delete fund entry ' + x.id + '?', reload) }] : []) : null;
+    S.me.isSystem && r.givenBy !== 'Scrap sale' ? [{ label: 'Delete', danger: true, fn: x => removeRow('deleteFund', { id: x.id }, 'Delete fund entry ' + x.id + '?', reload) }] : []) : null;
   const fundHost = $('#wFunds', page);
   fundHost.innerHTML = w.funds.length ? tableHtml([
     { k: 'id', label: 'Fund', html: (v, r) => `<b>${esc(v)}</b><small class="sub">${esc(fmtDate(r.date))}</small>` },
@@ -1036,7 +1067,7 @@ VIEWS.wallet = async page => {
   wire(fundHost, w.funds, fundActs);
   const pick = $('#wPick', page); if (pick) pick.onchange = () => { walletPick = pick.value; reload(); };
   const fb = $('#wFund', page); if (fb) fb.onclick = () => fundForm(w.userId, reload);
-  const ab = $('#wAdd', page); if (ab) ab.onclick = () => walletExpenseForm(null, reload);
+  const ab = $('#wAdd', page); if (ab) ab.onclick = () => walletExpenseForm(null, reload, w.expenses);
   const rb = $('#wReq', page); if (rb) rb.onclick = () => (s.requestPending ? toast('Your previous request is still pending — wait for it to be approved, or cancel it', false) : fundRequestForm(reload));
 };
 
@@ -1048,13 +1079,13 @@ const unitOf = m => (m.type === 'Hours' ? 'hours' : 'trips');
 function machineForm(m, done) {
   formModal({
     title: m ? 'Edit Machine' : 'Add Machine', editing: !!m,
-    values: m ? { Name: m.name, Type: m.type, Item: m.item, OwnerName: m.ownerName, OwnerPhone: m.ownerPhone, Rate: m.rate } : { Type: 'Hours' },
+    values: m ? { Name: m.name, Type: m.type, Item: m.item, PartyID: m.partyId, Rate: m.rate } : { Type: 'Hours' },
     fields: [
       { name: 'Name', label: 'Machine name', required: true, wide: true, hint: 'e.g. JCB 3DX, Tractor – Water Tanker' },
       { name: 'Type', label: 'Billed by', type: 'select', required: true, options: [{ v: 'Hours', l: 'Hours (meter + start/stop)' }, { v: 'Trips', l: 'Trips' }] },
       { name: 'Item', label: 'Expense item', type: 'select', required: true, options: machineItems() },
-      { name: 'OwnerName', label: 'Machine owner', max: 80 }, { name: 'OwnerPhone', label: 'Phone', max: 20 },
-      { name: 'Rate', label: 'Rate (per hour / per trip)', type: 'number', required: true, positive: true }
+      { name: 'PartyID', label: 'Machine owner', type: 'select', required: true, party: 'Contractor', placeholder: 'Select party', hint: m && !m.partyId && m.ownerName ? 'Entered earlier as: ' + m.ownerName : '' },
+      { name: 'Rate', label: 'Rate (per hour / per trip)', type: 'number', required: true, positive: true, hint: m ? 'A new rate applies to new entries only' : '' }
     ],
     onSubmit: async v => { await api('saveMachine', { record: Object.assign({ MachineID: m ? m.id : '' }, v) }); toast('Machine saved'); done(); }
   });
@@ -1107,15 +1138,15 @@ function machineTripForm(m, done) {
 function machinePayForm(m, done) {
   formModal({
     title: 'Payment — ' + m.name,
-    values: { ExpenseDate: today(), Amount: m.balance > 0 ? m.balance : '', PaidTo: m.ownerName || '', Description: 'Payment for ' + m.name + ' — ' + m.qty + ' ' + unitOf(m) },
+    values: { ExpenseDate: today(), Amount: m.balance > 0 ? m.balance : '', PartyID: m.partyId, Description: 'Payment for ' + m.name + ' — ' + m.qty + ' ' + unitOf(m) },
     fields: [
-      { name: 'calc', type: 'info', compute: () => m.qty + ' ' + unitOf(m) + ' × ' + money(m.rate) + ' = ' + money(m.payable) + ' · Paid ' + money(m.paid) + ' · Balance ' + money(m.balance) },
+      { name: 'calc', type: 'info', compute: () => m.qty + ' ' + unitOf(m) + ' · Payable ' + money(m.payable) + ' · Paid ' + money(m.paid) + ' · Balance ' + money(m.balance) },
       { name: 'ExpenseDate', label: 'Date', type: 'date', required: true, maxToday: true },
       { name: 'Amount', label: 'Amount', type: 'number', required: true, positive: true },
       { name: 'LocationID', label: 'Location', type: 'select', options: locOpts(), required: S.locations.length > 0 },
-      { name: 'PaidTo', label: 'Paid to', required: true, max: 120 },
+      { name: 'PartyID', label: 'Paid to', type: 'select', required: true, party: 'Contractor', placeholder: 'Select party', hint: !m.partyId && m.ownerName ? 'Machine owner: ' + m.ownerName : '' },
       { name: 'Description', label: 'Description', type: 'textarea', required: true },
-      { name: 'BillLinks', label: 'Bill / receipt photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true, stamp: v => ['PAYMENT · ' + m.name, (v.PaidTo || '') + (v.Amount ? ' · ' + money(v.Amount) : '')] }
+      { name: 'BillLinks', label: 'Bill / receipt photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true, stamp: v => ['PAYMENT · ' + m.name, nameOf(S.parties, v.PartyID) + (v.Amount ? ' · ' + money(v.Amount) : '')] }
     ],
     buttons: [{ label: 'Submit for approval', primary: true }],
     validate: v => (v.Amount > m.balance + 0.005 ? 'Balance payable is only ' + money(m.balance) : null),
@@ -1214,11 +1245,11 @@ function storeTxnForm(type, items, done) {
       { name: 'TxnDate', label: 'Date', type: 'date', required: true, maxToday: true },
       { name: 'ItemID', label: 'Item', type: 'select', required: true, options: stockOpts(items) },
       { name: 'Qty', label: 'Quantity', type: 'number', required: true, positive: true },
-      isIn ? { name: 'Source', label: 'Received from (supplier / challan no.)', required: true, max: 120 }
+      isIn ? { name: 'PartyID', label: 'Supplier', type: 'select', required: true, party: 'Supplier', placeholder: 'Select supplier' }
         : { name: 'LocationID', label: 'Issued to (location)', type: 'select', options: locOpts(), required: S.locations.length > 0 },
       { name: 'Remarks', label: isIn ? 'Remarks' : 'Reason', type: 'textarea', required: !isIn }
-    ].concat(isIn ? [{ name: 'Photo', label: 'Challan / material photo', type: 'file', required: true, wide: true,
-      stamp: v => { const it = find(v.ItemID); return ['STORE IN · ' + (it ? it.name : ''), (v.Qty || '') + ' ' + (it ? it.unit : '') + (v.Source ? ' · ' + v.Source : '')]; } }] : []),
+    ].concat(isIn ? [{ name: 'Source', label: 'Challan no.', max: 120 }, { name: 'Photo', label: 'Challan / material photo', type: 'file', required: true, wide: true,
+      stamp: v => { const it = find(v.ItemID); return ['STORE IN · ' + (it ? it.name : ''), (v.Qty || '') + ' ' + (it ? it.unit : '') + (v.PartyID ? ' · ' + nameOf(S.parties, v.PartyID) : '')]; } }] : []),
     validate: v => { const it = find(v.ItemID); return !isIn && it && v.Qty > it.stock ? 'Only ' + it.stock + ' ' + it.unit + ' in store' : null; },
     buttons: [{ label: 'Save', primary: true }],
     onSubmit: async (v, b, rk) => { await api('storeTxn', { record: Object.assign({ Type: type }, v), requestKey: rk }); toast(isIn ? 'Stock IN saved' : 'Stock OUT saved'); done(); }
@@ -1233,7 +1264,7 @@ VIEWS.store = async page => {
   const low = r.items.filter(i => i.low);
   page.innerHTML = `
     <div class="toolbar"><b>Site store</b><span class="spacer"></span>${entry ? `<button class="btn btn-ghost" id="sItem" type="button">${ic('plus')}Item</button><button class="btn btn-ghost" id="sOut" type="button">Stock OUT</button><button class="btn btn-primary" id="sIn" type="button">${ic('plus')}Stock IN</button>` : ''}</div>
-    ${low.length ? `<div class="banner bad">${ic('alert')}Kam stock: ${low.map(i => esc(i.name) + ' (' + i.stock + ' ' + esc(i.unit) + ')').join(', ')}</div>` : ''}
+    ${low.length ? `<div class="banner bad">${ic('alert')}Low stock: ${low.map(i => esc(i.name) + ' (' + i.stock + ' ' + esc(i.unit) + ')').join(', ')}</div>` : ''}
     <div class="card"><div class="card-head"><h3>Stock</h3></div><div id="sItems"></div></div>
     <div class="card"><div class="card-head"><h3>IN / OUT ledger</h3><button class="btn btn-ghost" id="sCsv" type="button">${ic('download')}CSV</button></div>
       <div class="toolbar"><select class="input sm" id="sfI">${optHtml(r.items.map(i => ({ v: i.id, l: i.name })), SF.item, 'Item: All')}</select>
@@ -1332,10 +1363,10 @@ function scrapForm(done) {
       { name: 'Unit', label: 'Unit', type: 'select', required: true, options: cfgVals('Unit') },
       { name: 'Rate', label: 'Rate (per unit)', type: 'number', required: true, positive: true },
       { name: 'amt', type: 'info', compute: v => 'Amount: ' + money((Number(v.Qty) || 0) * (Number(v.Rate) || 0)) + ' — added to the PM wallet as received' },
-      { name: 'Buyer', label: 'Buyer (scrap dealer)', required: true, max: 100 },
+      { name: 'PartyID', label: 'Buyer (scrap dealer)', type: 'select', required: true, party: 'Other', placeholder: 'Select buyer' },
       { name: 'Mode', label: 'Payment mode', type: 'select', required: true, options: cfgVals('PaymentMode') },
       { name: 'Slip', label: 'Slip / weighbridge photo', type: 'file', required: true, wide: true,
-        stamp: v => ['SCRAP · ' + (v.Material || ''), (v.Qty || '') + ' ' + (v.Unit || '') + ' × ' + (v.Rate || '') + (v.Buyer ? ' · ' + v.Buyer : '')] },
+        stamp: v => ['SCRAP · ' + (v.Material || ''), (v.Qty || '') + ' ' + (v.Unit || '') + ' × ' + (v.Rate || '') + (v.PartyID ? ' · ' + nameOf(S.parties, v.PartyID) : '')] },
       { name: 'Remarks', label: 'Remarks', type: 'textarea' }
     ],
     buttons: [{ label: 'Save', primary: true }],
@@ -1417,7 +1448,7 @@ async function paymentForm(preset, done) {
       { name: 'PaymentDate', label: 'Date', type: 'date', required: true, maxToday: true },
       { name: 'RefID', label: 'Expense to Pay', type: 'select', wide: true, required: true, showIf: v => v.Type === 'Payment', options: pay.map(p => ({ v: p.id, l: p.id + ' · ' + (p.party || 'No party') + ' · Balance ' + money(p.balance) })) },
       { name: 'info', type: 'info', showIf: v => v.Type === 'Payment' && !!exp(v.RefID), compute: v => { const e = exp(v.RefID); return e ? e.description + ' — Balance payable ' + money(e.balance) + (e.advanceBal > 0 ? ' · Advance available ' + money(e.advanceBal) : '') : ''; } },
-      { name: 'PartyID', label: 'Party', type: 'select', required: true, showIf: v => v.Type === 'Advance', options: S.parties.map(p => ({ v: p.id, l: p.name + ' (' + p.type + ')' })) },
+      { name: 'PartyID', label: 'Party', type: 'select', required: true, showIf: v => v.Type === 'Advance', party: 'Contractor' },
       { name: 'Party', label: 'Received From', required: true, showIf: v => v.Type === 'Receipt' },
       { name: 'Amount', label: 'Amount', type: 'number', required: true, positive: true },
       { name: 'Mode', label: 'Payment Mode', type: 'select', required: true, showIf: v => v.Type !== 'Transfer', dependsOn: 'Type', optionsFn: v => cfgVals('PaymentMode').concat(v.Type === 'Payment' ? [S.adjMode] : []) },
@@ -1631,7 +1662,7 @@ function changePin() {
     fields: [{ name: 'oldPin', label: 'Current PIN', type: 'password', required: true, wide: true, max: 8 }, { name: 'newPin', label: 'New PIN (4 to 8 digits)', type: 'password', required: true, wide: true, max: 8 }, { name: 'again', label: 'Confirm New PIN', type: 'password', required: true, wide: true, max: 8 }],
     buttons: [{ label: 'Change PIN', primary: true }],
     validate: v => !/^\d{4,8}$/.test(v.newPin) ? 'New PIN must be 4 to 8 digits' : (v.newPin !== v.again ? 'New PIN and confirmation do not match' : null),
-    onSubmit: async v => { await api('changePin', { oldPin: v.oldPin, newPin: v.newPin }); toast('PIN changed'); }
+    onSubmit: async v => { const r = await api('changePin', { oldPin: v.oldPin, newPin: v.newPin }); if (r.token) { S.token = r.token; localStorage.setItem(CONFIG.TOKEN_KEY, r.token); } toast('PIN changed'); }
   });
 }
 /* ---- Touch feedback: soft ripple on buttons & tabs ---- */
