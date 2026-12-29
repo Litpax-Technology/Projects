@@ -1102,7 +1102,8 @@ VIEWS.bills = async page => {
   $('#bCsv', page).onclick = () => exportCSV('material_bills', ['Bill', 'Date', 'Supplier', 'Bill / challan no.', 'Location', 'Material', 'Qty', 'Unit', 'Rate', 'Amount', 'Bill total', 'Paid', 'Balance', 'Status', 'Entered by'],
     [].concat(...rows.map(x => x.lines.map((l, i) => [x.id, x.date, x.party, x.invoiceNo, x.location, l.name, l.qty, l.unit, l.rate, l.amount].concat(i ? ['', '', ''] : [x.total, x.paid, x.balance], [x.status, x.by])))));
 };
-const allItems = () => (S.cfg.SubCategory || []).map(s => ({ v: s.value, l: s.value + (s.parent ? ' (' + s.parent + ')' : '') }));
+// every item, the chosen category's items first
+const allItems = cat => (S.cfg.SubCategory || []).slice().sort((a, b) => (cat ? (b.parent === cat) - (a.parent === cat) : 0)).map(s => ({ v: s.value, l: s.value + (s.parent ? ' (' + s.parent + ')' : '') }));
 function walletExpenseForm(row, done, past) {
   formModal({
     title: row ? 'Edit Expense ' + row.id : 'Work / Other Expense',
@@ -1111,8 +1112,8 @@ function walletExpenseForm(row, done, past) {
     fields: [
       { name: 'ExpenseDate', label: 'Date', type: 'date', required: true, maxToday: true },
       { name: 'PartyID', label: 'Paid To', type: 'select', required: true, party: 'Supplier', placeholder: 'Select party', hint: row && !row.partyId ? 'Entered earlier as: ' + row.paidTo : '' },
-      { name: 'Category', label: 'Category', type: 'select', options: cfgVals('BudgetCategory'), required: true },
-      { name: 'SubCategory', label: 'Item (Cement, Steel…)', type: 'select', dependsOn: 'Category', optionsFn: v => (v.Category ? walletItems(v.Category) : allItems()), placeholder: 'Select item' },
+      { name: 'SubCategory', label: 'Item (what was it?)', type: 'select', dependsOn: 'Category', optionsFn: v => allItems(v.Category), placeholder: 'Select item' },
+      { name: 'Category', label: 'Category (fills itself)', type: 'select', options: cfgVals('BudgetCategory'), required: true },
       { name: 'LocationID', label: 'Location', type: 'select', options: S.locations.map(l => ({ v: l.LocationID, l: l.DisplayName })), required: S.locations.length > 0 },
       { name: 'Basis', label: 'Paid by', type: 'select', required: true, options: [{ v: 'qty', l: 'Quantity × rate' }, { v: 'lump', l: 'Lump sum (no quantity)' }] },
       { name: 'Qty', label: 'Quantity', type: 'number', required: true, positive: true, showIf: v => v.Basis === 'qty' },
@@ -1121,13 +1122,13 @@ function walletExpenseForm(row, done, past) {
       { name: 'Amount', label: 'Amount', type: 'number', required: true, positive: true, showIf: v => v.Basis === 'lump' },
       { name: 'amt', type: 'info', showIf: v => v.Basis === 'qty', compute: v => 'Amount: ' + money(expAmt(v)) },
       { name: 'Description', label: 'What was it for?', type: 'textarea', required: true, hint: 'e.g. 5 masons for boundary wall. For cement, steel and other material use "Material Bill".' },
-      { name: 'BillLinks', label: 'Bill photos (1 to 5)', type: 'files', required: true, maxFiles: 5, wide: true, hint: 'Take a photo with the camera or choose from the gallery — up to 5.',
+      { name: 'BillLinks', label: row && row.machineId ? 'Bill photos (1 to 5)' : 'Bill photos (optional, up to 5)', type: 'files', required: !!(row && row.machineId), maxFiles: 5, wide: true, hint: 'Add a photo if you have a bill or slip.',
         stamp: v => ['BILL · ' + (v.SubCategory || v.Category || ''), nameOf(S.parties, v.PartyID) + (expAmt(v) ? ' · ' + money(expAmt(v)) : ''), locName(v.LocationID)] }
     ],
     onChange: (v, set, changed) => {                 // party picked → fill category, item and location from the last entry of that party
-      if (changed === 'SubCategory' && v.SubCategory && !v.Category) {      // item picked first → its category fills itself
+      if (changed === 'SubCategory' && v.SubCategory) {      // item picked → its category fills itself
         const m = (S.cfg.SubCategory || []).filter(s => s.value === v.SubCategory);
-        if (m.length === 1 && m[0].parent) { set('Category', m[0].parent); set('SubCategory', v.SubCategory); }
+        if (m.length && !m.some(s => !s.parent || s.parent === v.Category)) { set('Category', m[0].parent); set('SubCategory', v.SubCategory); }
         return;
       }
       if (changed !== 'PartyID' || v.Category) return;
