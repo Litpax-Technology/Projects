@@ -380,7 +380,14 @@ const advLine = total => ({ name: 'advInfo', type: 'info', showIf: v => ADV[v.Pa
 const leftOf = (v, rest) => Math.round((rest - Math.min(ADV[v.PartyID] || 0, Math.max(0, rest))) * 100) / 100;      // after the advance is used
 const savedMsg = (msg, r) => msg + (r && r.adjusted > 0 ? ' · ' + money(r.adjusted) + ' settled from advance' : '');
 /* ---- Party dropdown: the usual type for this form comes first, "+ New party" adds without leaving the form ---- */
-const partyOpts = first => S.parties.slice().sort((a, b) => ((b.type === first) - (a.type === first)) || a.name.localeCompare(b.name)).map(p => ({ v: p.id, l: p.name + ' (' + p.type + ')' }));
+// only = just that type (plus the one already chosen). Otherwise grouped under headings, the usual type first.
+function partyHtml(f, v) {
+  const byName = (a, b) => a.name.localeCompare(b.name), opt = p => `<option value="${esc(p.id)}" ${p.id === v ? 'selected' : ''}>${esc(p.name)}</option>`;
+  const head = `<option value="">${esc(f.placeholder || 'Select')}</option>`;
+  if (f.only) return head + S.parties.filter(p => p.type === f.party || p.id === v).sort(byName).map(opt).join('');
+  const types = Array.from(new Set([f.party].concat(cfgVals('PartyType'), S.parties.map(p => p.type))));
+  return head + types.map(t => { const l = S.parties.filter(p => p.type === t).sort(byName); return l.length ? `<optgroup label="${esc(t)}">${l.map(opt).join('')}</optgroup>` : ''; }).join('');
+}
 const canAddParty = () => canEntry() || can('parties', 'create');
 function quickPartyForm(type, done) {
   const types = cfgVals('PartyType');
@@ -416,7 +423,7 @@ function formModal(o) {
       `<button class="btn btn-ghost sm" type="button" data-addrow="${f.name}">${ic('plus')}${esc(f.addLabel || 'Add row')}</button>${f.addItem ? `<button class="btn-link" type="button" data-newitem="${f.name}">+ New item</button>` : ''}${f.hint ? `<small class="muted">${esc(f.hint)}</small>` : ''}</div>`;
     if (f.type === 'checkbox') return `<label class="field check ${f.wide ? 'wide' : ''}" data-f="${f.name}"><input type="checkbox" name="${f.name}" ${v === true || v === 'TRUE' ? 'checked' : ''}>${lbl}</label>`;
     let inp;
-    if (f.type === 'select') inp = `<select class="input" name="${f.name}">${optHtml(f.party ? partyOpts(f.party) : (f.optionsFn ? f.optionsFn(vals) : f.options), v, f.placeholder)}</select>` +
+    if (f.type === 'select') inp = `<select class="input" name="${f.name}">${f.party ? partyHtml(f, v) : optHtml(f.optionsFn ? f.optionsFn(vals) : f.options, v, f.placeholder)}</select>` +
       (f.party && canAddParty() ? `<button class="btn-link" type="button" data-addparty="${f.name}">+ New party</button>` : '');
     else if (f.type === 'textarea') inp = `<textarea class="input" name="${f.name}" maxlength="500">${esc(v)}</textarea>`;
     else if (f.type === 'file' || f.type === 'files') {
@@ -493,7 +500,7 @@ function formModal(o) {
     const np = e.target.closest('[data-addparty]');
     if (np) {
       const pf = o.fields.find(x => x.name === np.dataset.addparty);
-      return quickPartyForm(pf.party, p => { form.elements[pf.name].innerHTML = optHtml(partyOpts(pf.party), p.id, pf.placeholder); sync(pf.name); });
+      return quickPartyForm(pf.party, p => { form.elements[pf.name].innerHTML = partyHtml(pf, p.id); sync(pf.name); });
     }
     const rr = e.target.closest('[data-rmrow]');
     if (rr) { rr.closest('.row-item').remove(); sync('_rows'); return; }
@@ -1018,7 +1025,7 @@ async function billForm(b, done) {
       PayType: own <= 0 ? 'later' : (b.total - own > 0.005 ? 'part' : 'full'), PayNow: own || '', Photos: b.photos, Remarks: b.remarks } : { PurchaseDate: today(), PayType: '' },
     fields: [
       { name: 'PurchaseDate', label: 'Date', type: 'date', required: true, maxToday: true },
-      { name: 'PartyID', label: 'Supplier', type: 'select', required: true, party: 'Supplier', placeholder: 'Select supplier' },
+      { name: 'PartyID', label: 'Supplier', type: 'select', required: true, party: 'Supplier', only: true, placeholder: 'Select supplier' },
       { name: 'InvoiceNo', label: 'Bill / challan no.', max: 60 },
       { name: 'LocationID', label: 'For location', type: 'select', options: S.locations.map(l => ({ v: l.LocationID, l: l.DisplayName })), required: S.locations.length > 0 },
       { name: 'Lines', label: 'Material, quantity and rate', required: true, type: 'rows', rate: true, options: () => items.map(i => ({ v: i.id, l: i.name + ' (' + i.unit + ')' })), placeholder: 'Select material', addLabel: 'Material',
@@ -1409,7 +1416,7 @@ function storeTxnForm(type, items, done) {
       { name: 'TxnDate', label: 'Date', type: 'date', required: true, maxToday: true },
       { name: 'ItemID', label: 'Item', type: 'select', required: true, options: stockOpts(items) },
       { name: 'Qty', label: 'Quantity', type: 'number', required: true, positive: true },
-      isIn ? { name: 'PartyID', label: 'Supplier', type: 'select', required: true, party: 'Supplier', placeholder: 'Select supplier' }
+      isIn ? { name: 'PartyID', label: 'Supplier', type: 'select', required: true, party: 'Supplier', only: true, placeholder: 'Select supplier' }
         : { name: 'LocationID', label: 'Issued to (location)', type: 'select', options: locOpts(), required: S.locations.length > 0 },
       { name: 'Remarks', label: isIn ? 'Remarks' : 'Reason', type: 'textarea', required: !isIn }
     ].concat(isIn ? [{ name: 'Source', label: 'Challan no.', max: 120 }, { name: 'Photo', label: 'Challan / material photo', type: 'file', required: true, wide: true,
