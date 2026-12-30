@@ -64,7 +64,7 @@ const ic = n => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="current
 /* ---- Fast data: recent read results are remembered so pages open instantly.
         Any change (save / approve / delete / payment …) clears everything,
         so a page never shows figures from before that change. ---- */
-const READS = { bootstrap: 1, dashboard: 1, list: 1, listApprovals: 1, partyLedger: 1, payables: 1, report: 1, wallet: 1, machines: 1, store: 1, dailyWork: 1, scrap: 1, purchases: 1, advances: 1 };
+const READS = { bootstrap: 1, dashboard: 1, list: 1, listApprovals: 1, partyLedger: 1, payables: 1, report: 1, wallet: 1, machines: 1, store: 1, dailyWork: 1, scrap: 1, purchases: 1, advances: 1, partyRates: 1 };
 const DC = new Map(), DC_TTL = 5 * 60 * 1000;
 let DC_GEN = 0;
 const dcKey = (action, data) => action + '|' + JSON.stringify(data || {});
@@ -377,6 +377,25 @@ function optHtml(options, val, placeholder) {
 let ADV = {};
 const loadAdv = async () => { try { ADV = (await api('advances')).advances || {}; } catch (e) { ADV = {}; } };
 const advLine = total => ({ name: 'advInfo', type: 'info', showIf: v => ADV[v.PartyID] > 0, compute: v => { const a = ADV[v.PartyID] || 0, u = Math.min(a, total(v)); return 'Already given to this party: ' + money(a) + (u > 0 ? ' · ' + money(u) + ' of this bill will be settled from it' : ''); } });
+/* ---- Supplier rates: set by the owner in Parties → Rates, else that supplier's last bill rate ---- */
+let RATES = {};
+const loadRates = async () => { try { const r = await api('partyRates'); RATES = r.rates || {}; return r; } catch (e) { RATES = {}; return {}; } };
+const rateOf = (party, item) => (RATES[party] || {})[item];
+async function ratesForm(party) {
+  let st, pr;
+  try { st = await api('store', {}); pr = await api('partyRates'); } catch (e) { return toast(e.message, false); }
+  const mine = (pr.rates || {})[party.PartyID] || {}, items = st.items;
+  formModal({
+    title: 'Rates — ' + party.Name, cls: 'narrow',
+    values: { rates: Object.keys(mine).filter(id => items.some(i => i.id === id)).map(id => ({ itemId: id, qty: 1, rate: mine[id].rate })) },
+    fields: [{ name: 'rates', label: 'Material and rate', type: 'rows', rate: true, noQty: true, wide: true, options: () => items.map(i => ({ v: i.id, l: i.name + ' (' + i.unit + ')' })), placeholder: 'Select material', addLabel: 'Material',
+      hint: 'This rate fills in by itself in new material bills. Old bills do not change.',
+      addItem: cb => storeItemForm(null, (id, x) => { items.push({ id: id, name: x.Name, unit: x.Unit }); cb(id); }),
+      rowInfo: r => { const i = items.find(x => x.id === r.itemId), m = mine[r.itemId]; return i ? 'per ' + i.unit + (m && !m.set ? ' · from the last bill, Save to fix it' : '') : ''; } }],
+    validate: v => { for (const r of v.rates) { if (!r.itemId) return 'Select the material'; if (!(r.rate > 0)) return 'Enter the rate'; } return null; },
+    onSubmit: async v => { await api('savePartyRates', { partyId: party.PartyID, rates: v.rates.map(r => ({ itemId: r.itemId, rate: r.rate })) }); toast('Rates saved'); }
+  });
+}
 const leftOf = (v, rest) => Math.round((rest - Math.min(ADV[v.PartyID] || 0, Math.max(0, rest))) * 100) / 100;      // after the advance is used
 const savedMsg = (msg, r) => msg + (r && r.adjusted > 0 ? ' · ' + money(r.adjusted) + ' settled from advance' : '');
 /* ---- Party dropdown: the usual type for this form comes first, "+ New party" adds without leaving the form ---- */
@@ -410,8 +429,8 @@ function formModal(o) {
   const requestKey = (draft && draft.rk) || uid();
   const buttons = o.buttons || [{ label: 'Save', primary: true }];
 
-  const rowHtml = (f, r) => `<div class="row-item${f.rate ? ' rated' : ''}"><select class="input" data-ri>${optHtml(f.options(), r.itemId || '', f.placeholder || 'Select')}</select>` +
-    `<input class="input" type="number" step="any" min="0" inputmode="decimal" data-rq placeholder="Qty" value="${esc(r.qty == null ? '' : r.qty)}">` +
+  const rowHtml = (f, r) => `<div class="row-item${f.rate ? ' rated' : ''}"${f.noQty ? ' style="grid-template-columns:1fr auto"' : ''}><select class="input" data-ri>${optHtml(f.options(), r.itemId || '', f.placeholder || 'Select')}</select>` +
+    `<input class="input" type="${f.noQty ? 'hidden' : 'number'}" step="any" min="0" inputmode="decimal" data-rq placeholder="Qty" value="${esc(r.qty == null ? '' : r.qty)}">` +
     (f.rate ? `<input class="input" type="number" step="any" min="0" inputmode="decimal" data-rr placeholder="Rate" value="${esc(r.rate == null ? '' : r.rate)}">` : '') +
     `<button class="btn btn-ghost sm" type="button" data-rmrow aria-label="Remove row">&times;</button>${f.rate ? '<small class="row-info" data-rinfo></small>' : ''}</div>`;
   const readRow = r => Object.assign({ itemId: $('[data-ri]', r).value, qty: $('[data-rq]', r).value === '' ? '' : Number($('[data-rq]', r).value) }, $('[data-rr]', r) ? { rate: $('[data-rr]', r).value === '' ? '' : Number($('[data-rr]', r).value) } : {});
@@ -451,7 +470,7 @@ function formModal(o) {
       if (f.type === 'info') return;
       if (f.type === 'rows') {
         out[f.name] = $$(`[data-rows="${f.name}"] .row-item`, form).map(readRow)
-          .filter(x => x.itemId || x.qty !== '' || (x.rate !== undefined && x.rate !== ''));
+          .filter(x => x.itemId || (x.qty !== '' && !f.noQty) || (x.rate !== undefined && x.rate !== ''));
         return;
       }
       const el = form.elements[f.name];
@@ -469,6 +488,15 @@ function formModal(o) {
     o.fields.filter(f => f.dependsOn === name).forEach(f => { form.elements[f.name].innerHTML = optHtml(f.optionsFn(collect()), '', f.placeholder); });
   };
   const sync = changed => {
+    o.fields.filter(f => f.autoRate).forEach(f => {            // supplier / material picked → rate fills itself; a typed rate is left alone
+      const rows = $$('[data-rows="' + f.name + '"] .row-item', form), val = n => (form.elements[n] ? form.elements[n].value : ''), v = { PartyID: val('PartyID') };
+      if (changed === 'PartyID' && rows.length === 1 && !$('[data-ri]', rows[0]).value) $('[data-ri]', rows[0]).value = f.autoItem(v) || '';
+      rows.forEach(r => {
+        const id = $('[data-ri]', r).value, rr = $('[data-rr]', r), moved = !!rr.dataset.item && rr.dataset.item !== id;
+        if (changed && id && (moved || ((changed === 'PartyID' || changed === '_item') && (rr.value === '' || rr.dataset.auto === '1')))) { const x = f.autoRate(id, v); rr.value = x; rr.dataset.auto = x ? '1' : ''; }
+        rr.dataset.item = id;
+      });
+    });
     let v = collect();
     o.fields.forEach(f => {
       if (f.dependsOn && (!changed || changed === f.dependsOn)) {
@@ -482,12 +510,13 @@ function formModal(o) {
       const wrap = $(`[data-f="${f.name}"]`, form);
       if (f.showIf) wrap.classList.toggle('hidden', !f.showIf(v));
       if (f.type === 'info') $('[data-info]', wrap).textContent = f.compute(v);
-      if (f.rowInfo) $$('.row-item', wrap).forEach(r => { $('[data-rinfo]', r).textContent = f.rowInfo(readRow(r)); });
+      if (f.rowInfo) $$('.row-item', wrap).forEach(r => { const i = $('[data-rinfo]', r), x = readRow(r); i.textContent = f.rowInfo(x, v); i.classList.toggle('txt-bad', !!(f.rowWarn && f.rowWarn(x, v))); });
     });
     if (dKey && changed) { try { localStorage.setItem(dKey, JSON.stringify({ v: v, rk: requestKey })); } catch (e) {} }
   };
-  form.addEventListener('input', e => sync(e.target.name || '_rows'));
-  form.addEventListener('change', e => sync(e.target.name || '_rows'));
+  const evName = e => e.target.name || (e.target.matches('[data-ri]') ? '_item' : '_rows');
+  form.addEventListener('input', e => { if (e.target.matches('[data-rr]')) e.target.dataset.auto = ''; sync(evName(e)); });
+  form.addEventListener('change', e => sync(evName(e)));
   form.addEventListener('submit', e => e.preventDefault());
   const cam = {};                                   // photos taken with the in-app camera, per field
   const drawThumbs = name => {
@@ -953,7 +982,8 @@ VIEWS.expenses = page => {
 
 /* ---- Qty × rate shown the same way everywhere ---- */
 const qtyLine = (q, u, r) => (Number(q) > 0 && Number(r) > 0 ? `<small class="sub" style="display:block"><b>${esc(q)} ${esc(u)} × ${money(r)}</b></small>` : '');
-const billLines = b => `<div class="bl">${b.lines.map(l => `<div class="bl-row"><span>${esc(l.name)}<small>${esc(l.qty)} ${esc(l.unit)} × ${money(l.rate)}${Number(l.last) > 0 && Number(l.rate) !== Number(l.last) ? ` <i class="${l.rate > l.last ? 'up' : 'down'}">${l.rate > l.last ? '▲' : '▼'} last ${money(l.last)}</i>` : ''}</small></span><b>${money(l.amount)}</b></div>`).join('')}
+const setDiff = l => (Number(l.set) > 0 && Number(l.rate) !== Number(l.set) ? ` <i class="${l.rate > l.set ? 'up' : 'down'}">Set rate ${money(l.set)}</i>` : '');
+const billLines = b => `<div class="bl">${b.lines.map(l => `<div class="bl-row"><span>${esc(l.name)}<small>${esc(l.qty)} ${esc(l.unit)} × ${money(l.rate)}${setDiff(l)}${Number(l.last) > 0 && Number(l.rate) !== Number(l.last) ? ` <i class="${l.rate > l.last ? 'up' : 'down'}">${l.rate > l.last ? '▲' : '▼'} last ${money(l.last)}</i>` : ''}</small></span><b>${money(l.amount)}</b></div>`).join('')}
   ${b.tax ? `<div class="bl-row"><span>GST</span><b>${money(b.tax)}</b></div>` : ''}${b.other ? `<div class="bl-row"><span>Transport / loading</span><b>${money(b.other)}</b></div>` : ''}
   <div class="bl-row tot"><span>Bill total</span><b>${money(b.total)}</b></div></div>`;
 
@@ -1012,7 +1042,7 @@ const canPayDirect = () => S.me.isSystem || (can('payments', 'create') && can('e
 /* ---------------- Material bills: what came, qty, rate, how much is paid ---------------- */
 async function billForm(b, done) {
   let st;
-  try { st = (await Promise.all([api('store', {}), loadAdv()]))[0]; } catch (e) { return toast(e.message, false); }
+  try { st = (await Promise.all([api('store', {}), loadAdv(), loadRates()]))[0]; } catch (e) { return toast(e.message, false); }
   if (b) { const u = b.payments.filter(p => p.from === 'From advance').reduce((a, p) => a + p.amount, 0); if (u) ADV[b.partyId] = (ADV[b.partyId] || 0) + u; }      // editing frees what this bill had used
   const items = st.items, find = id => items.find(i => i.id === id), n = x => Number(x) || 0, pm = isPM();
   const amt = r => Math.round(n(r.qty) * n(r.rate) * 100) / 100;
@@ -1030,7 +1060,10 @@ async function billForm(b, done) {
       { name: 'LocationID', label: 'For location', type: 'select', options: S.locations.map(l => ({ v: l.LocationID, l: l.DisplayName })), required: S.locations.length > 0 },
       { name: 'Lines', label: 'Material, quantity and rate', required: true, type: 'rows', rate: true, options: () => items.map(i => ({ v: i.id, l: i.name + ' (' + i.unit + ')' })), placeholder: 'Select material', addLabel: 'Material',
         addItem: cb => storeItemForm(null, (id, x) => { items.push({ id: id, name: x.Name, unit: x.Unit, stock: n(x.OpeningQty), lastRate: '' }); cb(id); }),
-        rowInfo: r => { const it = find(r.itemId); return it ? n(r.qty) + ' ' + it.unit + ' × ' + money(n(r.rate)) + ' = ' + money(amt(r)) + (n(it.lastRate) ? ' · Last rate ' + money(it.lastRate) : '') : ''; } },
+        autoRate: (item, v) => { const x = rateOf(v.PartyID, item); return x ? x.rate : ''; },
+        autoItem: v => { const k = Object.keys(RATES[v.PartyID] || {}).filter(find); return k.length === 1 ? k[0] : ''; },
+        rowWarn: (r, v) => { const x = rateOf(v.PartyID, r.itemId); return !!(x && x.set && r.rate > 0 && Number(r.rate) !== x.rate); },
+        rowInfo: (r, v) => { const it = find(r.itemId), x = rateOf(v.PartyID, r.itemId); return it ? n(r.qty) + ' ' + it.unit + ' × ' + money(n(r.rate)) + ' = ' + money(amt(r)) + (x ? (x.set ? ' · Set rate ' : ' · Last rate of this supplier ') + money(x.rate) : (n(it.lastRate) ? ' · Last rate ' + money(it.lastRate) : '')) : ''; } },
       { name: 'TaxAmount', label: 'GST amount', type: 'number' },
       { name: 'OtherAmount', label: 'Transport / loading', type: 'number' }
     ].concat(pm ? [
@@ -1097,7 +1130,7 @@ VIEWS.bills = async page => {
   h.innerHTML = rows.length ? tableHtml([
     { k: 'id', label: 'Bill', html: (v, x) => `<b>${esc(v)}</b><small class="sub">${esc(fmtDate(x.date))}${x.invoiceNo ? ' · ' + esc(x.invoiceNo) : ''}</small>` },
     { k: 'party', label: 'Supplier' },
-    { k: 'lines', label: 'Material · qty × rate', wrap: true, html: v => v.map(l => `<div>${esc(l.name)} <small class="muted">${esc(l.qty)} ${esc(l.unit)} × ${money(l.rate)}</small></div>`).join('') },
+    { k: 'lines', label: 'Material · qty × rate', wrap: true, html: v => v.map(l => `<div>${esc(l.name)} <small class="muted">${esc(l.qty)} ${esc(l.unit)} × ${money(l.rate)}</small>${Number(l.set) > 0 && l.rate > l.set ? ` <small class="txt-bad">Set rate ${money(l.set)}</small>` : ''}</div>`).join('') },
     { k: 'total', label: 'Total', num: true, html: v => money(v) },
     { k: 'paid', label: 'Paid', num: true, html: v => money(v) },
     { k: 'balance', label: 'Balance', num: true, html: v => `<b class="${v > 0.005 ? 'txt-bad' : ''}">${money(v)}</b>` },
@@ -1605,7 +1638,7 @@ r.rows = r.rows.filter(x => !x.note);
     cols: [{ k: 'Name', label: 'Name' }, { k: 'PartyType', label: 'Type' }, { k: 'Phone', label: 'Phone' },
       { k: 'MoneyGiven', label: 'Money given', num: true, html: v => money(v) }, { k: 'BillsTotal', label: 'Bills received', num: true, html: v => money(v) },
       { k: 'Outstanding', label: 'To pay', num: true, html: v => (Number(v) > 0 ? `<b class="txt-bad">${money(v)}</b>` : '—') }, { k: 'AdvanceBalance', label: 'Advance left', num: true, html: v => (Number(v) > 0 ? `<b>${money(v)}</b>` : '—') }],
-    actions: r => [].concat(S.me.hideAmounts ? [] : [{ label: 'Ledger', fn: ledger }], can('parties', 'edit') ? [{ label: 'Edit', fn: form }] : [],
+    actions: r => [].concat(S.me.hideAmounts ? [] : [{ label: 'Ledger', fn: ledger }], !S.me.hideAmounts && r.PartyType === 'Supplier' && (S.me.isSystem || can('wallet', 'approve')) ? [{ label: 'Rates', fn: ratesForm }] : [], can('parties', 'edit') ? [{ label: 'Edit', fn: form }] : [],
       can('parties', 'delete') ? [{ label: 'Delete', danger: true, fn: x => removeRow('deleteMaster', { entity: 'party', id: x.PartyID }, 'Delete party "' + x.Name + '"?', async () => { await refreshBoot(); lv.reload(); }) }] : [])
   });
 };
