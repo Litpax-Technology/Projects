@@ -1,5 +1,5 @@
 const CONFIG = {
-  API_URL: 'https://script.google.com/macros/s/AKfycbwkZGaEMFRrZdwD3b0CmwUpytJveZ8HmSA1J216MoaoYY9eBt4QsMK4FpuwpGaniXIz/exec',
+  API_URL: 'https://script.google.com/macros/s/AKfycbyYKl5sPhouT5jiccYzvHeHu8gNGL5ABSfAkqzaWCkiGIqNIavpSD7HU1XCtd9zdIFd/exec',
   APP_NAME: 'Site ERP',
   TOKEN_KEY: 'site_erp_token',
   TIMEOUT_MS: 30000,
