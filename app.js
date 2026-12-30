@@ -3,7 +3,8 @@
 /* =====================================================================
    1. CORE — state, helpers, JSONP api, upload, toast, modal
    ===================================================================== */
-const S = { token: null, me: null, cfg: {}, modules: [], packageModes: [], paymentTypes: [], adjMode: '', project: null, locations: [], packages: [], parties: [], users: [], walletUsers: [], pending: 0 };
+const S = { token: null, me: null, cfg: {}, modules: [], packageModes: [], paymentTypes: [], adjMode: '', project: null, locations: [], packages: [], parties: [], users: [], walletUsers: [], pending: 0, app: {}, x: {} };
+let XTRA = null;
 
 const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -64,7 +65,7 @@ const ic = n => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="current
 /* ---- Fast data: recent read results are remembered so pages open instantly.
         Any change (save / approve / delete / payment …) clears everything,
         so a page never shows figures from before that change. ---- */
-const READS = { bootstrap: 1, dashboard: 1, list: 1, listApprovals: 1, partyLedger: 1, payables: 1, report: 1, wallet: 1, machines: 1, store: 1, dailyWork: 1, scrap: 1, purchases: 1, advances: 1, partyRates: 1 };
+const READS = { bootstrap: 1, dashboard: 1, list: 1, listApprovals: 1, partyLedger: 1, payables: 1, report: 1, wallet: 1, machines: 1, store: 1, dailyWork: 1, scrap: 1, purchases: 1, advances: 1, partyRates: 1, extras: 1 };
 const DC = new Map(), DC_TTL = 5 * 60 * 1000;
 let DC_GEN = 0;
 const dcKey = (action, data) => action + '|' + JSON.stringify(data || {});
@@ -86,6 +87,7 @@ function netEnd() {
 }
 
 function api(action, data) {
+  if (XTRA && !READS[action]) { data = Object.assign({}, data, { _x: XTRA }); XTRA = null; }      // values of the fields added by the admin
   return new Promise((resolve, reject) => {
     const cb = 'jp_' + uid();
     const s = document.createElement('script');
@@ -96,6 +98,7 @@ function api(action, data) {
     const timer = setTimeout(() => finish(reject, new Error('The server took too long to respond. Your data is kept — please try again.')), CONFIG.TIMEOUT_MS);
     window[cb] = res => {
       if (res && res.ok) {
+        if (res._x) S.x[res._x.id] = res._x.v;
         if (!READS[action]) clearCache();                                          // something changed → forget old data
         else if (gen === DC_GEN) DC.set(dcKey(action, data), { t: Date.now(), v: res });  // only if nothing changed meanwhile
         return finish(resolve, res);
@@ -242,9 +245,32 @@ function logout(expired) {
   showOnly('loginView');
   $('#loginErr').textContent = expired ? 'Session expired. Please sign in again.' : '';
 }
+/* ---- Name, logo and colour set by the admin (kept on the phone too, so the login page shows them) ---- */
+const LOGO0 = [];
+function mix(hex, to, k) { return '#' + [1, 3, 5].map(i => { const a = parseInt(hex.slice(i, i + 2), 16), b = parseInt(to.slice(i, i + 2), 16); return ('0' + Math.round(a + (b - a) * k).toString(16)).slice(-2); }).join(''); }
+function readable(hex) {                       // white text sits on this colour, so a very light one is darkened
+  const lum = h => [1, 3, 5].map(i => { const c = parseInt(h.slice(i, i + 2), 16) / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }).reduce((a, c, i) => a + c * [0.2126, 0.7152, 0.0722][i], 0);
+  for (let i = 0; i < 12 && 1.05 / (lum(hex) + 0.05) < 4.5; i++) hex = mix(hex, '#000000', 0.1);
+  return hex;
+}
+const appName = () => (S.app.brand && S.app.brand.name) || CONFIG.APP_NAME;
+function applyBrand(b) {
+  try { localStorage.setItem('brand', JSON.stringify(b)); } catch (e) {}
+  document.title = b.name || CONFIG.APP_NAME;
+  $$('[data-brand]').forEach(el => { el.textContent = b.name || CONFIG.APP_NAME; });
+  $$('.logo').forEach((el, i) => {
+    if (LOGO0[i] === undefined) LOGO0[i] = el.innerHTML;
+    if (b.logo) el.innerHTML = `<img src="${esc(b.logo)}" alt="">`; else if ($('img', el)) el.innerHTML = LOGO0[i];
+    el.classList.toggle('has-img', !!b.logo);
+  });
+  const st = document.documentElement.style, set = (k, v) => { if (v) st.setProperty(k, v); else st.removeProperty(k); }, c = b.color ? readable(b.color) : '';
+  set('--accent', c); set('--accent-dark', c && mix(c, '#000000', 0.2)); set('--accent-soft', c && mix(c, '#ffffff', 0.91)); set('--accent-line', c && mix(c, '#ffffff', 0.78));
+  set('--accent-grad', c && `linear-gradient(135deg, ${mix(c, '#ffffff', 0.16)} 0%, ${c} 52%, ${mix(c, '#000000', 0.2)} 100%)`);
+}
 function applyBoot(r) {
   S.me = r.me; S.cfg = r.config; S.modules = r.modules; S.packageModes = r.packageModes; S.paymentTypes = r.paymentTypes; S.adjMode = r.adjMode;
   S.approval = r.approval !== false;                          // off = expenses count as soon as they are saved
+  S.app = r.app || {}; S.x = r.extras || {}; S.xAt = Date.now(); applyBrand(S.app.brand || {});
   S.skew = r.serverMs ? r.serverMs - Date.now() : 0;      // phone clock vs server clock (for photo stamps)
   S.project = r.project; S.locations = r.locations; S.packages = r.packages; S.parties = r.parties; S.users = r.users; S.walletUsers = r.walletUsers || []; S.pending = r.pending;
   const initials = S.me.name.split(/\s+/).map(x => x[0] || '').slice(0, 2).join('').toUpperCase();
@@ -300,24 +326,32 @@ const NAV = [
   { id: 'reports', icon: 'chart-column', label: 'Reports', show: () => can('reports', 'view') && !S.me.hideAmounts },
   { id: 'admin', icon: 'settings', label: 'Admin & Settings', show: () => can('admin', 'view') || can('audit', 'view') }
 ];
+const menuCfg = id => (S.app.menu || {})[id] || {};
+const navLabel = n => menuCfg(n.id).l || n.label;
+const navAll = () => NAV.map((n, i) => ({ n: n, s: menuCfg(n.id).s === undefined ? i : menuCfg(n.id).s, i: i })).sort((a, b) => a.s - b.s || a.i - b.i).map(x => x.n);
+const navList = () => navAll().filter(n => n.show() && !(menuCfg(n.id).h && n.id !== 'admin'));
 function buildNav() {
   const cur = location.hash.slice(1);
-  $('#nav').innerHTML = NAV.filter(n => n.show()).map(n =>
-    `<a class="nav-item ${n.id === cur ? 'active' : ''}" href="#${n.id}">${ic(n.icon)}<span class="nav-label">${esc(n.label)}</span>${n.id === 'approvals' && S.pending ? `<span class="nav-badge">${S.pending}</span>` : ''}</a>`).join('');
+  $('#nav').innerHTML = navList().map(n =>
+    `<a class="nav-item ${n.id === cur ? 'active' : ''}" href="#${n.id}">${ic(n.icon)}<span class="nav-label">${esc(navLabel(n))}</span>${n.id === 'approvals' && S.pending ? `<span class="nav-badge">${S.pending}</span>` : ''}</a>`).join('');
 }
 function route() {
   if (!S.me) return;
-  const allowed = NAV.filter(n => n.show());
+  const allowed = navList();
   let id = location.hash.slice(1);
   if (!allowed.some(n => n.id === id)) { id = allowed.length ? allowed[0].id : ''; if (id) { location.replace('#' + id); return; } }
   closeMenu(); buildNav();
   const nav = NAV.find(n => n.id === id);
-  $('#pageTitle').textContent = nav ? nav.label : '';
+  $('#pageTitle').textContent = nav ? navLabel(nav) : '';
   const page = $('#page');
   page.className = 'page'; void page.offsetWidth;   // restart the page-in animation
   if (!nav) { page.innerHTML = emptyBox('No modules are assigned to your role', 'Contact the administrator.', 'shield-check'); return; }
   page.innerHTML = '';
   VIEWS[id](page);
+  if (Date.now() - S.xAt > 60000 && Object.keys(S.app).some(k => (S.app[k].x || []).length)) {      // added fields filled by others
+    S.xAt = Date.now();
+    api('extras').then(r => { if (JSON.stringify(r.extras) === JSON.stringify(S.x)) return; S.x = r.extras; if (location.hash.slice(1) === id && !$('.overlay')) VIEWS[id](page); }).catch(() => {});
+  }
 }
 function closeMenu() { $('#sidebar').classList.remove('open'); $('#scrim').classList.remove('show'); }
 
@@ -420,7 +454,66 @@ function quickPartyForm(type, done) {
     }
   });
 }
+/* ---- Forms as set by the admin (Admin & Settings → Forms) ----
+   L = the calculation needs it: only the name can change · R = name + required · O = everything · P = photo, required by default · p = photo, optional by default */
+const FORM_DEFS = {
+  bill: ['Material Bill', 'PurchaseDate:Date:L|PartyID:Supplier:L|InvoiceNo:Bill / challan no.:O|LocationID:For location:L|Lines:Material, quantity and rate:L|TaxAmount:GST amount:O|OtherAmount:Transport / loading:O|Photos:Bill / challan photos (1 to 5):P|Remarks:Remarks:O'],
+  billPay: ['Material Bill – Pay', 'date:Date:L|amount:Amount:L|mode:Payment mode:L|account:Paid from account:L|referenceNo:Reference / UTR / Cheque No.:O|photos:Receipt photos (1 to 5):P'],
+  walletExpense: ['Work / Other Expense (PM)', 'ExpenseDate:Date:L|PartyID:Paid To:L|SubCategory:Item (what was it?):L|Category:Category (fills itself):L|LocationID:Location:L|Basis:Paid by:L|Qty:Quantity:L|Unit:Unit:L|Rate:Rate (per unit):L|Amount:Amount:L|Description:What was it for?:L|BillLinks:Bill photos (optional, up to 5):p'],
+  expense: ['Expense (owner)', 'ExpenseDate:Expense Date:L|Category:Category:L|SubCategory:Sub-category:R|PackageID:Work Package:O|LocationID:Location:O|PartyID:Party:R|PaidTo:Paid To (if no party):O|Description:Description:L|BaseAmount:Amount (before tax):L|TaxAmount:Tax Amount:O|InvoiceNo:Invoice / Bill No.:O|InvoiceDate:Invoice Date:O|BillLink:Bill / Receipt (photo or PDF):p|PayType:Payment:L|PayNow:Amount paid now:L|PayMode:Payment mode:L|PayAccount:Paid from account:L|PayRef:Reference / UTR / Cheque No.:O'],
+  payment: ['Payment', 'Type:Entry Type:L|PaymentDate:Date:L|RefID:Expense to Pay:L|PartyID:Party:L|Party:Received From:L|Amount:Amount:L|Mode:Payment Mode:L|Account:Account:L|ToAccount:To Account:L|ReferenceNo:Reference / UTR / Cheque No.:O|Remarks:Remarks:O'],
+  fund: ['Give Funds to PM', 'ReceivedBy:Project Manager:L|FundDate:Date:L|Amount:Amount:L|Mode:Mode:L|Account:Paid from account:R|Remarks:Remarks:O'],
+  fundRequest: ['Request Funds', 'Amount:Amount needed:L|Purpose:Purpose:L'],
+  party: ['Party', 'PartyType:Party Type:L|Name:Name:L|ContactPerson:Contact Person:O|Phone:Phone:O|Trade:Trade:O|GSTIN:GSTIN:O|Address:Address:O|PaymentTermsDays:Payment Terms (days):O|OpeningBalance:Opening Payable Balance:O'],
+  storeItem: ['Store Item', 'Name:Item name:L|Unit:Unit:L|ExpItem:Expense item (for reports):L|OpeningQty:Opening stock:R|MinStock:Low stock alert:O'],
+  stockIn: ['Stock IN without bill', 'TxnDate:Date:L|ItemID:Item:L|Qty:Quantity:L|PartyID:Supplier:L|Remarks:Remarks:O|Source:Challan no.:O|Photo:Challan / material photo:P'],
+  stockOut: ['Stock OUT', 'TxnDate:Date:L|ItemID:Item:L|Qty:Quantity:L|LocationID:Issued to (location):L|Remarks:Reason:L'],
+  dailyWork: ['Daily Work', 'WorkDate:Date:L|LocationID:Location:L|Title:Work done:L|Description:Description:O|Materials:Material used (auto-deducted from store):L'],
+  scrap: ['Scrap Sale', 'SaleDate:Date:L|Material:Scrap material:L|Qty:Quantity:L|Unit:Unit:L|Rate:Rate (per unit):L|PartyID:Buyer (scrap dealer):L|Mode:Payment mode:L|Slip:Slip / weighbridge photo:P|Remarks:Remarks:O'],
+  machine: ['Machine', 'Name:Machine name:L|Type:Billed by:L|Item:Expense item:L|PartyID:Machine owner:L|Rate:Rate (per hour / per trip):L'],
+  machineStart: ['Machine – Start', 'locationId:Location:L|reading:Meter reading (now):L|photo:Meter photo:P'],
+  machineStop: ['Machine – Stop', 'reading:Meter reading (now):L|photo:Meter photo:P|manual:Hours run (your count):L'],
+  machineTrip: ['Machine – Trips', 'date:Date:L|locationId:Location:L|trips:Number of trips:L|photo:Photo (slip / machine):P|remarks:Remarks:O'],
+  machinePay: ['Machine – Payment', 'ExpenseDate:Date:L|Amount:Amount:L|LocationID:Location:L|PartyID:Paid to:L|Description:Description:L|BillLinks:Bill / receipt photos (1 to 5):P'],
+  project: ['Project', 'ProjectName:Project Name:L|Location:Site Address:O|ProjectType:Project Type:O|Status:Status:O|PlotArea:Plot Area (sq.ft):O|BuiltUpArea:Built-up Area (sq.ft):O|Floors:Floors:O|PlannedStart:Planned Start:O|ActualStart:Actual Start:O|TargetCompletion:Target Completion:O|ActualCompletion:Actual Completion:O|InitialBudget:Initial Approved Budget:O|Contingency:Contingency Amount:O'],
+  location: ['Location', 'DisplayName:Display Name:L|Block:Block:O|Floor:Floor:O|Zone:Zone:O'],
+  package: ['Work Package', 'Name:Package Name:L|Category:Budget Category:L|Mode:Execution Mode:L|LocationID:Location:O|Status:Status:R|BudgetAmount:Package Budget:O|PlannedStart:Planned Start:O|PlannedEnd:Planned End:O|Remarks:Remarks:O'],
+  boq: ['BOQ Item', 'ItemCode:Item Code:O|Category:Budget Category:L|Description:Description:L|Specification:Specification:O|Unit:Unit:L|LocationID:Location:O|EstQty:Estimated Quantity:L|Rate:Rate:L']
+};
+const formDef = id => FORM_DEFS[id][1].split('|').map(x => { const p = x.split(':'); return { n: p[0], l: p[1], k: p[2] }; });
+const formCfg = id => { const c = S.app['form:' + id] || {}; return { f: c.f || {}, x: c.x || [] }; };
+const FIELD_TYPES = [{ v: 'text', l: 'Text' }, { v: 'textarea', l: 'Long text' }, { v: 'number', l: 'Number' }, { v: 'date', l: 'Date' }, { v: 'select', l: 'Dropdown (choices)' }, { v: 'file', l: 'Photo / PDF' }];
+function formFields(o) {
+  const c = formCfg(o.form), def = {};
+  formDef(o.form).forEach(d => { def[d.n] = d; });
+  return o.fields.map(f => {
+    const d = def[f.name], m = c.f[f.name]; if (!d || !m) return f;
+    const n = Object.assign({}, f);
+    if (d.k !== 'L') {
+      if (m.r !== undefined) n.required = !!m.r;
+      if (m.h && d.k !== 'R') { n.off = true; n.required = false; }
+      if (/^p$/i.test(d.k) && !!n.required !== !!f.required) { n.label = n.required ? n.label.replace('(optional, up to 5)', '(1 to 5)') : n.label.replace('(1 to 5)', '(optional, up to 5)'); if (n.required) n.hint = ''; }
+    }
+    if (m.l) n.label = m.l;
+    return n;
+  }).concat(c.x.map(x => ({ name: 'x_' + x.id, label: x.l, type: x.t === 'text' ? undefined : x.t, options: x.o, required: !!x.r, extra: x.id, max: 200 })));
+}
+// Columns for the added fields, used by every list and its CSV
+const xFields = forms => [].concat(...[].concat(forms).map(id => formCfg(id).x));
+const xVal = (id, f) => { const v = (S.x[id] || {})[f.id]; return v === undefined || v === '' ? '' : (f.t === 'date' ? fmtDate(v) : v); };
+const xHtml = (id, f) => { const v = xVal(id, f); return v === '' ? '—' : (f.t === 'file' ? linkChip(v, 'Open') : esc(v)); };
+const xCols = (forms, k) => xFields(forms).map(f => ({ k: k, label: f.l, wrap: true, html: v => xHtml(v, f), fmt: v => xVal(v, f) }));
+const xHead = forms => xFields(forms).map(f => f.l);
+const xRow = (forms, id) => xFields(forms).map(f => xVal(id, f));
+const xText = (forms, id) => xFields(forms).filter(f => xVal(id, f) !== '').map(f => `<small class="sub">${esc(f.l)}: ${xHtml(id, f)}</small>`).join('');
+
 function formModal(o) {
+  if (o.form) {
+    o.fields = formFields(o);
+    const old = S.x[o.recId] || {}, xv = {};
+    formCfg(o.form).x.forEach(x => { if (old[x.id] !== undefined) xv['x_' + x.id] = old[x.id]; });
+    o.values = Object.assign(xv, o.values || {});
+  }
   const isNew = !o.values || !o.editing;
   const dKey = o.draftKey && isNew ? 'draft_' + o.draftKey : null;
   let draft = null;
@@ -508,7 +601,7 @@ function formModal(o) {
     v = collect();
     o.fields.forEach(f => {
       const wrap = $(`[data-f="${f.name}"]`, form);
-      if (f.showIf) wrap.classList.toggle('hidden', !f.showIf(v));
+      if (f.showIf || f.off) wrap.classList.toggle('hidden', !!f.off || !f.showIf(v));
       if (f.type === 'info') $('[data-info]', wrap).textContent = f.compute(v);
       if (f.rowInfo) $$('.row-item', wrap).forEach(r => { const i = $('[data-rinfo]', r), x = readRow(r); i.textContent = f.rowInfo(x, v); i.classList.toggle('txt-bad', !!(f.rowWarn && f.rowWarn(x, v))); });
     });
@@ -583,7 +676,7 @@ function formModal(o) {
         if (f.required && n < 1) msg = f.label + ' is required';
         else if (n > max) msg = 'Maximum ' + max + ' files allowed';
       }
-      if (hidden && f.type !== 'info') v[f.name] = f.type === 'checkbox' ? false : '';
+      if (hidden && f.type !== 'info' && !(f.off && (!f.showIf || f.showIf(v)))) v[f.name] = f.type === 'checkbox' ? false : '';
       wrap.classList.toggle('invalid', !!msg);
       if (msg && !bad) bad = msg;
     });
@@ -604,12 +697,16 @@ function formModal(o) {
         if (el) el.value = '';
         cam[f.name] = []; drawThumbs(f.name);
       }
+      if (o.fields.some(f => f.extra)) {                  // added fields travel separately and are saved in the ExtraData sheet
+        const x = {}; o.fields.forEach(f => { if (f.extra) { x[f.extra] = v[f.name]; delete v[f.name]; } });
+        XTRA = { form: o.form, v: x };
+      }
       await o.onSubmit(v, buttons[btnIdx], requestKey);
       if (dKey) localStorage.removeItem(dKey);
       m.close();
     } catch (e) {
       toast(e.message, false);                    // form stays open with all data intact
-    } finally { submitting = false; busy(btn, false); all.forEach(b => { b.disabled = false; }); }
+    } finally { XTRA = null; submitting = false; busy(btn, false); all.forEach(b => { b.disabled = false; }); }
   };
   $$('[data-b]', m.el).forEach((b, i) => { b.onclick = () => submit(i); });
   return m;
@@ -792,21 +889,21 @@ VIEWS.project = page => {
       <div class="dl">${item('Project Name', p.ProjectName)}${item('Location', p.Location)}${item('Type', p.ProjectType)}${item('Status', p.Status)}
       ${item('Plot Area', p.PlotArea)}${item('Built-up Area', p.BuiltUpArea)}${item('Floors', p.Floors)}
       ${item('Planned Start', fmtDate(p.PlannedStart))}${item('Actual Start', fmtDate(p.ActualStart))}${item('Target Completion', fmtDate(p.TargetCompletion))}${item('Actual Completion', fmtDate(p.ActualCompletion))}
-      ${S.me.hideAmounts ? '' : item('Initial Budget', money(p.InitialBudget)) + item('Contingency', money(p.Contingency))}</div></div>
+      ${S.me.hideAmounts ? '' : item('Initial Budget', money(p.InitialBudget)) + item('Contingency', money(p.Contingency))}${xFields('project').map(f => `<div><span>${esc(f.l)}</span><b>${xHtml(p.ProjectID, f)}</b></div>`).join('')}</div></div>
     <div class="card"><div class="card-head"><h3>Locations (Blocks / Floors / Zones)</h3>${edit ? `<button class="btn btn-primary" type="button" id="addLoc">${ic('plus')}Add Location</button>` : ''}</div><div id="locs"></div></div>`;
   const locForm = row => formModal({
-    title: row ? 'Edit Location' : 'Add Location', values: row, editing: !!row,
+    form: 'location', recId: row && row.LocationID, title: row ? 'Edit Location' : 'Add Location', values: row, editing: !!row,
     fields: [{ name: 'DisplayName', label: 'Display Name', required: true, wide: true, hint: 'Example: Block A – 2nd Floor' }, { name: 'Block', label: 'Block' }, { name: 'Floor', label: 'Floor' }, { name: 'Zone', label: 'Zone' }],
     onSubmit: async v => { await api('saveMaster', { entity: 'location', record: Object.assign({ LocationID: row ? row.LocationID : '' }, v) }); toast('Saved'); await refreshBoot(); VIEWS.project(page); }
   });
   const acts = edit ? row => [{ label: 'Edit', fn: locForm }, { label: 'Delete', danger: true, fn: r => removeRow('deleteMaster', { entity: 'location', id: r.LocationID }, 'Delete location "' + r.DisplayName + '"?', async () => { await refreshBoot(); VIEWS.project(page); }) }] : null;
   const locs = $('#locs', page);
-  locs.innerHTML = S.locations.length ? tableHtml([{ k: 'DisplayName', label: 'Name' }, { k: 'Block', label: 'Block' }, { k: 'Floor', label: 'Floor' }, { k: 'Zone', label: 'Zone' }], S.locations, acts) : '<p class="muted">No locations added yet.</p>';
+  locs.innerHTML = S.locations.length ? tableHtml([{ k: 'DisplayName', label: 'Name' }, { k: 'Block', label: 'Block' }, { k: 'Floor', label: 'Floor' }, { k: 'Zone', label: 'Zone' }].concat(xCols('location', 'LocationID')), S.locations, acts) : '<p class="muted">No locations added yet.</p>';
   locs.onclick = e => { const a = e.target.closest('[data-i]'); if (a) acts(S.locations[+a.dataset.i])[+a.dataset.j].fn(S.locations[+a.dataset.i]); };
   if (edit) {
     $('#addLoc', page).onclick = () => locForm(null);
     $('#editProject', page).onclick = () => formModal({
-      title: 'Edit Project', values: p, editing: true,
+      form: 'project', recId: p.ProjectID, title: 'Edit Project', values: p, editing: true,
       fields: [
         { name: 'ProjectName', label: 'Project Name', required: true, wide: true }, { name: 'Location', label: 'Site Address', wide: true },
         { name: 'ProjectType', label: 'Project Type', type: 'select', options: cfgVals('ProjectType') }, { name: 'Status', label: 'Status', type: 'select', options: cfgVals('ProjectStatus') },
@@ -822,7 +919,7 @@ VIEWS.project = page => {
 /* ---------------- Work packages ---------------- */
 VIEWS.packages = page => {
   const form = row => formModal({
-    title: row ? 'Edit Work Package' : 'Add Work Package', values: row || { Status: cfgVals('PackageStatus')[0] || '' }, editing: !!row, draftKey: 'package',
+    form: 'package', recId: row && row.PackageID, title: row ? 'Edit Work Package' : 'Add Work Package', values: row || { Status: cfgVals('PackageStatus')[0] || '' }, editing: !!row, draftKey: 'package',
     fields: [
       { name: 'Name', label: 'Package Name', required: true, wide: true, hint: 'Example: RCC Structure, Electrical, Flooring' },
       { name: 'Category', label: 'Budget Category', type: 'select', options: cfgVals('BudgetCategory'), required: true },
@@ -840,7 +937,7 @@ VIEWS.packages = page => {
     entity: 'packages', canExport: can('packages', 'export'), addLabel: 'Add Work Package', onAdd: can('packages', 'create') ? () => form(null) : null,
     filters: [{ k: 'Mode', label: 'Mode', options: S.packageModes }, { k: 'Status', label: 'Status', options: cfgVals('PackageStatus') }],
     cols: [{ k: 'Name', label: 'Package' }, { k: 'Category', label: 'Category' }, { k: 'Mode', label: 'Mode' }, { k: 'LocationID', label: 'Location', fmt: v => locName(v) || 'Whole site' },
-      { k: 'BudgetAmount', label: 'Budget', num: true, html: v => money(v) }, { k: 'PlannedStart', label: 'Start', fmt: fmtDate }, { k: 'PlannedEnd', label: 'End', fmt: fmtDate }, { k: 'Status', label: 'Status', html: badge }],
+      { k: 'BudgetAmount', label: 'Budget', num: true, html: v => money(v) }, { k: 'PlannedStart', label: 'Start', fmt: fmtDate }, { k: 'PlannedEnd', label: 'End', fmt: fmtDate }, { k: 'Status', label: 'Status', html: badge }].concat(xCols('package', 'PackageID')),
     actions: row => [].concat(can('packages', 'edit') ? [{ label: 'Edit', fn: form }] : [], can('packages', 'delete') ? [{ label: 'Delete', danger: true, fn: r => removeRow('deleteMaster', { entity: 'package', id: r.PackageID }, 'Delete work package "' + r.Name + '"?', async () => { await refreshBoot(); lv.reload(); }) }] : [])
   });
 };
@@ -863,7 +960,7 @@ VIEWS.budget = page => {
     } },
     { label: 'BOQ Items', render: host => {
       const form = row => formModal({
-        title: row ? 'Edit BOQ Item' : 'Add BOQ Item', values: row, editing: !!row, draftKey: 'boq',
+        form: 'boq', recId: row && row.BOQID, title: row ? 'Edit BOQ Item' : 'Add BOQ Item', values: row, editing: !!row, draftKey: 'boq',
         fields: [
           { name: 'ItemCode', label: 'Item Code' }, { name: 'Category', label: 'Budget Category', type: 'select', options: cfgVals('BudgetCategory'), required: true },
           { name: 'Description', label: 'Description', type: 'textarea', required: true }, { name: 'Specification', label: 'Specification', wide: true },
@@ -876,7 +973,7 @@ VIEWS.budget = page => {
       const lv = listView(host, {
         entity: 'boq', canExport: can('budget', 'export'), addLabel: 'Add BOQ Item', onAdd: can('budget', 'create') ? () => form(null) : null,
         filters: [{ k: 'Category', label: 'Category', options: cfgVals('BudgetCategory') }],
-        cols: [{ k: 'ItemCode', label: 'Code' }, { k: 'Category', label: 'Category' }, { k: 'Description', label: 'Description', wrap: true }, { k: 'Unit', label: 'Unit' }, { k: 'EstQty', label: 'Qty', num: true }, mcol('Rate', 'Rate'), mcol('Amount', 'Amount')],
+        cols: [{ k: 'ItemCode', label: 'Code' }, { k: 'Category', label: 'Category' }, { k: 'Description', label: 'Description', wrap: true }, { k: 'Unit', label: 'Unit' }, { k: 'EstQty', label: 'Qty', num: true }, mcol('Rate', 'Rate'), mcol('Amount', 'Amount')].concat(xCols('boq', 'BOQID')),
         actions: row => [].concat(can('budget', 'edit') ? [{ label: 'Edit', fn: form }] : [], can('budget', 'delete') ? [{ label: 'Delete', danger: true, fn: r => removeRow('deleteMaster', { entity: 'boq', id: r.BOQID }, 'Delete this BOQ item?', lv.reload) }] : [])
       });
     } },
@@ -906,7 +1003,7 @@ async function expenseForm(row, done) {
   const paidOf = v => (v.PayType === 'full' ? sumOf(v) : (v.PayType === 'part' ? Number(v.PayNow) || 0 : 0)), paid = v => v.PayType === 'full' || v.PayType === 'part';
   const subs = cat => (S.cfg.SubCategory || []).filter(s => !s.parent || s.parent === cat).map(s => s.value);
   formModal({
-    title: row ? 'Edit Expense ' + row.ExpenseID : 'New Expense', values: row || { ExpenseDate: today() }, editing: !!row, draftKey: 'expense',
+    form: 'expense', recId: row && row.ExpenseID, title: row ? 'Edit Expense ' + row.ExpenseID : 'New Expense', values: row || { ExpenseDate: today() }, editing: !!row, draftKey: 'expense',
     fields: [
       { name: 'ExpenseDate', label: 'Expense Date', type: 'date', required: true, maxToday: true },
       { name: 'Category', label: 'Category', type: 'select', options: cfgVals('BudgetCategory'), required: true },
@@ -963,7 +1060,7 @@ VIEWS.expenses = page => {
           (Number(r.FromAdvance) > 0 ? `<small class="sub">${money(r.FromAdvance)} from advance</small>` : '') + (r.ApprovalNote ? `<small class="sub">${esc(r.ApprovalNote)}</small>` : (v === 'Rejected' && r.RejectReason ? `<small class="sub">${esc(r.RejectReason)}</small>` : ''));
       } },
       { k: 'PaymentStatus', label: 'Payment', csvOnly: true }, { k: 'RejectReason', label: 'Reject Reason', csvOnly: true },
-      { k: 'EnteredBy', label: 'Entered by', fmt: userName, csvOnly: true }],
+      { k: 'EnteredBy', label: 'Entered by', fmt: userName, csvOnly: true }].concat(xCols(['expense', 'walletExpense', 'machinePay'], 'ExpenseID')),
     actions: r => {
       const a = [];
       if (r.BillLink) a.push({ label: 'Bill', fn: x => window.open(x.BillLink, '_blank', 'noopener') });
@@ -1050,7 +1147,7 @@ async function billForm(b, done) {
   const own = b ? b.payments.filter(p => p.from === 'PM Wallet').reduce((a, p) => a + p.amount, 0) : 0;
   const paidOf = v => (!pm || v.PayType === 'later' ? 0 : (v.PayType === 'part' ? n(v.PayNow) : total(v)));
   formModal({
-    title: b ? 'Edit Material Bill ' + b.id : 'New Material Bill', editing: !!b, draftKey: 'materialBill',
+    form: 'bill', recId: b && b.id, title: b ? 'Edit Material Bill ' + b.id : 'New Material Bill', editing: !!b, draftKey: 'materialBill',
     values: b ? { PurchaseDate: b.date, PartyID: b.partyId, InvoiceNo: b.invoiceNo, LocationID: b.locationId, Lines: b.lines.map(l => ({ itemId: l.id, qty: l.qty, rate: l.rate })), TaxAmount: b.tax || '', OtherAmount: b.other || '',
       PayType: own <= 0 ? 'later' : (b.total - own > 0.005 ? 'part' : 'full'), PayNow: own || '', Photos: b.photos, Remarks: b.remarks } : { PurchaseDate: today(), PayType: '' },
     fields: [
@@ -1095,7 +1192,7 @@ async function billForm(b, done) {
 function billPayForm(b, done) {
   const pm = isPM();
   formModal({
-    title: 'Pay — ' + b.party, values: { date: today(), amount: b.balance },
+    form: 'billPay', title: 'Pay — ' + b.party, values: { date: today(), amount: b.balance },
     fields: [
       { name: 'inf', type: 'info', compute: () => b.id + (b.invoiceNo ? ' · Bill ' + b.invoiceNo : '') + ' · ' + b.lines.map(l => l.name + ' ' + l.qty + ' ' + l.unit).join(', ') + ' · Total ' + money(b.total) + ' · Paid ' + money(b.paid) + ' · Balance ' + money(b.balance) },
       { name: 'date', label: 'Date', type: 'date', required: true, maxToday: true },
@@ -1122,7 +1219,7 @@ VIEWS.bills = async page => {
       <b>To pay: ${money(r.due)}</b><span class="spacer"></span><button class="btn btn-ghost" id="bCsv" type="button">${ic('download')}CSV</button>${entry ? `<button class="btn btn-primary" id="bAdd" type="button">${ic('plus')}Material Bill</button>` : ''}</div>
     <div class="card"><div id="bRows"></div></div>`;
   const view = b => modal(b.id + ' — ' + b.party, `<p class="muted">${esc(fmtDate(b.date))}${b.invoiceNo ? ' · Bill ' + esc(b.invoiceNo) : ''}${b.location ? ' · ' + esc(b.location) : ''} · Entered by ${esc(b.by)}</p>${billLines(b)}
-    <h3 class="bl-h">Payments</h3>${b.payments.length ? b.payments.map(p => `<div class="list-row"><span>${esc(p.id)} · ${esc(p.from)}<small>${esc(fmtDate(p.date))}</small>${billChips(p.bills)}</span><span class="num"><b>${money(p.amount)}</b>${!S.approval && p.status === 'Approved' ? '' : badge(p.status)}</span></div>`).join('') : '<p class="muted">Not paid yet.</p>'}
+    <h3 class="bl-h">Payments</h3>${b.payments.length ? b.payments.map(p => `<div class="list-row"><span>${esc(p.id)} · ${esc(p.from)}<small>${esc(fmtDate(p.date))}</small>${xText('billPay', p.id)}${billChips(p.bills)}</span><span class="num"><b>${money(p.amount)}</b>${!S.approval && p.status === 'Approved' ? '' : badge(p.status)}</span></div>`).join('') : '<p class="muted">Not paid yet.</p>'}
     <div class="bl"><div class="bl-row tot"><span>Balance to pay</span><b>${money(b.balance)}</b></div></div>${b.remarks ? `<p>${esc(b.remarks)}</p>` : ''}${billChips(b.photos)}`);
   const acts = b => [{ label: 'Details', fn: view }].concat(b.balance > 0.005 && (isPM() || canPayDirect()) ? [{ label: 'Pay', fn: x => billPayForm(x, reload) }] : [], b.canEdit ? [{ label: 'Edit', fn: x => billForm(x, reload) }] : [],
     b.canDelete ? [{ label: 'Delete', danger: true, fn: x => removeRow('deletePurchase', { id: x.id }, 'Delete ' + x.id + '? Its stock' + (x.payments.length ? ' and payment' : '') + ' will also be removed.', reload) }] : []);
@@ -1135,18 +1232,18 @@ VIEWS.bills = async page => {
     { k: 'paid', label: 'Paid', num: true, html: v => money(v) },
     { k: 'balance', label: 'Balance', num: true, html: v => `<b class="${v > 0.005 ? 'txt-bad' : ''}">${money(v)}</b>` },
     { k: 'status', label: 'Status', html: badge }
-  ], rows, acts) : emptyBox(billShow === 'due' ? 'Nothing is unpaid' : 'No material bills yet', entry && billShow === 'all' ? 'Use "+ Material Bill" when material arrives. Stock is added automatically.' : '', 'receipt');
+  ].concat(xCols('bill', 'id')), rows, acts) : emptyBox(billShow === 'due' ? 'Nothing is unpaid' : 'No material bills yet', entry && billShow === 'all' ? 'Use "+ Material Bill" when material arrives. Stock is added automatically.' : '', 'receipt');
   bindActs(h, rows, acts);
   $('#bShow', page).onchange = e => { billShow = e.target.value; reload(); };
   const add = $('#bAdd', page); if (add) add.onclick = () => billForm(null, reload);
-  $('#bCsv', page).onclick = () => exportCSV('material_bills', ['Bill', 'Date', 'Supplier', 'Bill / challan no.', 'Location', 'Material', 'Qty', 'Unit', 'Rate', 'Amount', 'Bill total', 'Paid', 'Balance', 'Status', 'Entered by'],
-    [].concat(...rows.map(x => x.lines.map((l, i) => [x.id, x.date, x.party, x.invoiceNo, x.location, l.name, l.qty, l.unit, l.rate, l.amount].concat(i ? ['', '', ''] : [x.total, x.paid, x.balance], [x.status, x.by])))));
+  $('#bCsv', page).onclick = () => exportCSV('material_bills', ['Bill', 'Date', 'Supplier', 'Bill / challan no.', 'Location', 'Material', 'Qty', 'Unit', 'Rate', 'Amount', 'Bill total', 'Paid', 'Balance', 'Status', 'Entered by'].concat(xHead('bill')),
+    [].concat(...rows.map(x => x.lines.map((l, i) => [x.id, x.date, x.party, x.invoiceNo, x.location, l.name, l.qty, l.unit, l.rate, l.amount].concat(i ? ['', '', ''] : [x.total, x.paid, x.balance], [x.status, x.by], xRow('bill', x.id))))));
 };
 // every item, the chosen category's items first
 const allItems = cat => (S.cfg.SubCategory || []).slice().sort((a, b) => (cat ? (b.parent === cat) - (a.parent === cat) : 0)).map(s => ({ v: s.value, l: s.value + (s.parent ? ' (' + s.parent + ')' : '') }));
 function walletExpenseForm(row, done, past) {
   formModal({
-    title: row ? 'Edit Expense ' + row.id : 'Work / Other Expense',
+    form: row && row.machineId ? 'machinePay' : 'walletExpense', recId: row && row.id, title: row ? 'Edit Expense ' + row.id : 'Work / Other Expense',
     values: row ? { ExpenseDate: row.date, Amount: row.total, Category: row.category, SubCategory: row.subCategory, LocationID: row.locationId, PartyID: row.partyId, Basis: Number(row.qty) > 0 ? 'qty' : 'lump', Qty: row.qty, Unit: row.unit, Rate: row.rate, Description: row.description, BillLinks: row.bills } : { ExpenseDate: today(), Basis: 'qty' },
     editing: !!row, draftKey: 'walletExpense',
     fields: [
@@ -1162,7 +1259,7 @@ function walletExpenseForm(row, done, past) {
       { name: 'Amount', label: 'Amount', type: 'number', required: true, positive: true, showIf: v => v.Basis === 'lump' },
       { name: 'amt', type: 'info', showIf: v => v.Basis === 'qty', compute: v => 'Amount: ' + money(expAmt(v)) },
       { name: 'Description', label: 'What was it for?', type: 'textarea', required: true, hint: 'e.g. 5 masons for boundary wall. For cement, steel and other material use "Material Bill".' },
-      { name: 'BillLinks', label: row && row.machineId ? 'Bill photos (1 to 5)' : 'Bill photos (optional, up to 5)', type: 'files', required: !!(row && row.machineId), maxFiles: 5, wide: true, hint: 'Add a photo if you have a bill or slip.',
+      { name: 'BillLinks', label: row && row.machineId ? 'Bill / receipt photos (1 to 5)' : 'Bill photos (optional, up to 5)', type: 'files', required: !!(row && row.machineId), maxFiles: 5, wide: true, hint: 'Add a photo if you have a bill or slip.',
         stamp: v => ['BILL · ' + (v.SubCategory || v.Category || ''), nameOf(S.parties, v.PartyID) + (expAmt(v) ? ' · ' + money(expAmt(v)) : ''), locName(v.LocationID)] }
     ],
     onChange: (v, set, changed) => {                 // party picked → fill category, item and location from the last entry of that party
@@ -1185,7 +1282,7 @@ function walletExpenseForm(row, done, past) {
 }
 function fundRequestForm(done) {
   formModal({
-    title: 'Request Funds', values: {}, draftKey: 'fundRequest', cls: 'narrow',
+    form: 'fundRequest', title: 'Request Funds', values: {}, draftKey: 'fundRequest', cls: 'narrow',
     fields: [
       { name: 'Amount', label: 'Amount needed', type: 'number', required: true, positive: true, wide: true },
       { name: 'Purpose', label: 'Purpose', type: 'textarea', required: true }
@@ -1196,7 +1293,7 @@ function fundRequestForm(done) {
 }
 function fundForm(userId, done) {
   formModal({
-    title: 'Give Funds to PM', values: { FundDate: today(), ReceivedBy: userId }, draftKey: 'fund',
+    form: 'fund', title: 'Give Funds to PM', values: { FundDate: today(), ReceivedBy: userId }, draftKey: 'fund',
     fields: [
       { name: 'ReceivedBy', label: 'Project Manager', type: 'select', required: true, options: S.walletUsers.map(u => ({ v: u.id, l: u.name })) },
       { name: 'FundDate', label: 'Date', type: 'date', required: true, maxToday: true },
@@ -1253,7 +1350,7 @@ VIEWS.wallet = async page => {
     { k: 'approved', label: 'Approved', num: true, st: 1, html: v => (v === '' ? '—' : money(v)) },
     { k: 'status', label: 'Status', st: 1, html: (v, r) => badge(v) + (r.actionBy ? `<small class="sub">by ${esc(r.actionBy)}</small>` : '') + (r.note ? `<small class="sub">${esc(r.note)}</small>` : '') },
     { k: 'bills', label: 'Bills', html: v => billChips(v) }
-  ].filter(c => showSt || !c.st), w.expenses, expActs) : '<p class="muted">No expenses yet.</p>';
+  ].concat(xCols(['walletExpense', 'machinePay'], 'id')).filter(c => showSt || !c.st), w.expenses, expActs) : '<p class="muted">No expenses yet.</p>';
   wire(expHost, w.expenses, expActs);
   const fundActs = (S.me.isSystem || spender) ? r => [].concat(
     r.canCancel ? [{ label: 'Cancel', danger: true, fn: x => removeRow('deleteFund', { id: x.id }, 'Cancel fund request ' + x.id + ' of ' + money(x.requested) + '?', reload) }] : [],
@@ -1265,7 +1362,7 @@ VIEWS.wallet = async page => {
     { k: 'requested', label: 'Requested', num: true, html: v => (v === '' ? '—' : money(v)) },
     { k: 'amount', label: 'Received', num: true, html: (v, r) => (r.status === 'Pending' || r.status === 'Rejected' ? '—' : money(v)) },
     { k: 'status', label: 'Status', html: (v, r) => badge(v) + (r.givenBy ? `<small class="sub">${v === 'Rejected' ? 'by ' : 'Given by: '}${esc(r.givenBy)}${r.mode ? ' · ' + esc(r.mode) : ''}</small>` : '') + (r.note ? `<small class="sub">${esc(r.note)}</small>` : '') }
-  ], w.funds, fundActs) : '<p class="muted">No funds received yet.</p>';
+  ].concat(xCols(['fund', 'fundRequest'], 'id')), w.funds, fundActs) : '<p class="muted">No funds received yet.</p>';
   wire(fundHost, w.funds, fundActs);
   const pick = $('#wPick', page); if (pick) pick.onchange = () => { walletPick = pick.value; reload(); };
   const fb = $('#wFund', page); if (fb) fb.onclick = () => fundForm(w.userId, reload);
@@ -1281,7 +1378,7 @@ const locOpts = () => S.locations.map(l => ({ v: l.LocationID, l: l.DisplayName 
 const unitOf = m => (m.type === 'Hours' ? 'hours' : 'trips');
 function machineForm(m, done) {
   formModal({
-    title: m ? 'Edit Machine' : 'Add Machine', editing: !!m,
+    form: 'machine', recId: m && m.id, title: m ? 'Edit Machine' : 'Add Machine', editing: !!m,
     values: m ? { Name: m.name, Type: m.type, Item: m.item, PartyID: m.partyId, Rate: m.rate } : { Type: 'Hours' },
     fields: [
       { name: 'Name', label: 'Machine name', required: true, wide: true, hint: 'e.g. JCB 3DX, Tractor – Water Tanker' },
@@ -1295,7 +1392,7 @@ function machineForm(m, done) {
 }
 function machineStartForm(m, done) {
   formModal({
-    title: 'Start — ' + m.name, cls: 'narrow', values: {},
+    form: 'machineStart', title: 'Start — ' + m.name, cls: 'narrow', values: {},
     fields: [
       { name: 'locationId', label: 'Location', type: 'select', options: locOpts(), required: S.locations.length > 0, wide: true },
       { name: 'reading', label: 'Meter reading (now)', type: 'number', required: true, wide: true },
@@ -1309,7 +1406,7 @@ function machineStartForm(m, done) {
 function machineStopForm(m, done) {
   const r = m.running;
   formModal({
-    title: 'Stop — ' + m.name, cls: 'narrow', values: {},
+    form: 'machineStop', recId: m.running.logId, title: 'Stop — ' + m.name, cls: 'narrow', values: {},
     fields: [
       { name: 'info', type: 'info', compute: () => 'Start: ' + fmtDate(r.startAt) + ' · Reading ' + r.startReading },
       { name: 'reading', label: 'Meter reading (now)', type: 'number', required: true, wide: true },
@@ -1326,7 +1423,7 @@ function machineStopForm(m, done) {
 }
 function machineTripForm(m, done) {
   formModal({
-    title: 'Trips — ' + m.name, cls: 'narrow', values: { date: today() },
+    form: 'machineTrip', title: 'Trips — ' + m.name, cls: 'narrow', values: { date: today() },
     fields: [
       { name: 'date', label: 'Date', type: 'date', required: true, maxToday: true, wide: true },
       { name: 'locationId', label: 'Location', type: 'select', options: locOpts(), required: S.locations.length > 0, wide: true },
@@ -1340,7 +1437,7 @@ function machineTripForm(m, done) {
 }
 function machinePayForm(m, done) {
   formModal({
-    title: 'Payment — ' + m.name,
+    form: 'machinePay', title: 'Payment — ' + m.name,
     values: { ExpenseDate: today(), Amount: m.balance > 0 ? m.balance : '', PartyID: m.partyId, Description: 'Payment for ' + m.name + ' — ' + m.qty + ' ' + unitOf(m) },
     fields: [
       { name: 'calc', type: 'info', compute: () => m.qty + ' ' + unitOf(m) + ' · Payable ' + money(m.payable) + ' · Paid ' + money(m.paid) + ' · Balance ' + money(m.balance) },
@@ -1370,6 +1467,7 @@ VIEWS.machines = async page => {
   const card = (m, i) => `<div class="card mc">
       <div class="card-head"><h3>${esc(m.name)}</h3>${m.running ? '<span class="badge ok">Running</span>' : ''}</div>
       <div class="muted">${m.type === 'Hours' ? 'Hours' : 'Trips'} · ${money(m.rate)} / ${m.type === 'Hours' ? 'hour' : 'trip'}${m.ownerName ? ' · ' + esc(m.ownerName) : ''}${m.ownerPhone ? ' · ' + esc(m.ownerPhone) : ''}</div>
+      ${xText('machine', m.id)}
       <div class="mc-stats">
         <div><span>${m.type === 'Hours' ? 'Hours (PM)' : 'Trips'}</span><b>${m.qty}</b></div>
         ${m.type === 'Hours' ? `<div><span>Meter hours</span><b>${m.meter}</b></div>` : ''}
@@ -1400,7 +1498,7 @@ VIEWS.machines = async page => {
     { k: 'machine', label: 'Machine / Location', html: (v, x) => esc(v) + `<small class="sub">${esc(x.location || '—')}</small>` },
     { k: 'qty', label: 'PM hours / trips', num: true, html: (v, x) => (v === '' ? '—' : `<b>${esc(v)}</b>`) },
     { k: 'startReading', label: 'Meter reading', html: (v, x) => (x.type !== 'Hours' ? '—' : esc(v) + ' → ' + (x.status === 'Running' ? '<span class="badge ok">Running</span>' : esc(x.stopReading) + `<small class="sub">Meter ${esc(x.meter)}h · Clock ${esc(x.clock)}h</small>`)) },
-    { k: 'startPhoto', label: 'Photos', html: (v, x) => photoChips(x) },
+    { k: 'startPhoto', label: 'Photos', html: (v, x) => photoChips(x) + xText(['machineStart', 'machineStop', 'machineTrip'], x.id) },
     { k: 'flags', label: 'Check', wrap: true, html: v => (v ? `<span class="badge bad">Mismatch</span><small class="sub flag-txt">${esc(v)}</small>` : '<span class="badge ok">OK</span>') }
   ];
   const acts = r.logs.some(x => x.canDelete) ? x => (x.canDelete ? [{ label: x.status === 'Running' && !S.me.isSystem ? 'Cancel' : 'Delete', danger: true, fn: y => removeRow('deleteMachineLog', { id: y.id }, (y.status === 'Running' ? 'Cancel this start entry?' : 'Delete log ' + y.id + '?'), reload) }] : []) : null;
@@ -1415,8 +1513,8 @@ VIEWS.machines = async page => {
   };
   const add = $('#mAdd', page); if (add) add.onclick = () => machineForm(null, reload);
   [['fM', 'machine'], ['fL', 'location'], ['fF', 'from'], ['fT', 'to']].forEach(p => { $('#' + p[0], page).onchange = e => { MF[p[1]] = e.target.value; reload(); }; });
-  $('#mCsv', page).onclick = () => exportCSV('machine_log', ['Date', 'Machine', 'Location', 'Start reading', 'Stop reading', 'PM hours/trips', 'Meter hours', 'Clock hours', 'Status', 'Flags', 'Start time', 'Stop time', 'Entered by', 'Start/Trip photo', 'Stop photo'],
-    r.logs.map(x => [x.date, x.machine, x.location, x.startReading, x.stopReading, x.qty, x.meter, x.clock, x.status, x.flags, x.startAt, x.stopAt, x.by, x.startPhoto, x.stopPhoto]));
+  $('#mCsv', page).onclick = () => exportCSV('machine_log', ['Date', 'Machine', 'Location', 'Start reading', 'Stop reading', 'PM hours/trips', 'Meter hours', 'Clock hours', 'Status', 'Flags', 'Start time', 'Stop time', 'Entered by', 'Start/Trip photo', 'Stop photo'].concat(xHead(['machineStart', 'machineStop', 'machineTrip'])),
+    r.logs.map(x => [x.date, x.machine, x.location, x.startReading, x.stopReading, x.qty, x.meter, x.clock, x.status, x.flags, x.startAt, x.stopAt, x.by, x.startPhoto, x.stopPhoto].concat(xRow(['machineStart', 'machineStop', 'machineTrip'], x.id))));
 };
 
 /* ---------------- Site store · Daily work · Scrap ---------------- */
@@ -1429,7 +1527,7 @@ const SF = { item: '', from: '', to: '' };
 function storeItemForm(it, done) {
   const locked = it && (it.inQty || it.outQty) && !S.me.isSystem;
   formModal({
-    title: it ? 'Edit item' : 'New item', editing: !!it,
+    form: 'storeItem', recId: it && it.id, title: it ? 'Edit item' : 'New item', editing: !!it,
     values: it ? { Name: it.name, Unit: it.unit, OpeningQty: it.opening, MinStock: it.min || '', ExpItem: it.expItem } : {},
     fields: [
       { name: 'Name', label: 'Item name', required: true, wide: true, hint: 'e.g. Cement OPC 53, TMT 12mm, Red Bricks' },
@@ -1444,7 +1542,7 @@ function storeItemForm(it, done) {
 function storeTxnForm(type, items, done) {
   const isIn = type === 'IN', find = id => items.find(i => i.id === id);
   formModal({
-    title: isIn ? 'Stock IN without bill' : 'Stock OUT', values: { TxnDate: today() }, draftKey: 'store' + type,
+    form: isIn ? 'stockIn' : 'stockOut', title: isIn ? 'Stock IN without bill' : 'Stock OUT', values: { TxnDate: today() }, draftKey: 'store' + type,
     fields: [
       { name: 'TxnDate', label: 'Date', type: 'date', required: true, maxToday: true },
       { name: 'ItemID', label: 'Item', type: 'select', required: true, options: stockOpts(items) },
@@ -1481,7 +1579,7 @@ VIEWS.store = async page => {
     { k: 'opening', label: 'Opening', num: true }, { k: 'inQty', label: 'IN', num: true }, { k: 'outQty', label: 'OUT', num: true },
     { k: 'stock', label: 'Current stock', num: true, html: (v, x) => `<b class="${x.low ? 'txt-bad' : ''}">${esc(v)}</b>` },
     { k: 'min', label: 'Alert at', num: true, html: v => (v ? esc(v) : '—') }
-  ], r.items, iActs) : emptyBox('Store is empty', entry ? 'Use "+ Item" to add items like cement and steel with their opening stock.' : 'No items yet.', 'warehouse');
+  ].concat(xCols('storeItem', 'id')), r.items, iActs) : emptyBox('Store is empty', entry ? 'Use "+ Item" to add items like cement and steel with their opening stock.' : 'No items yet.', 'warehouse');
   bindActs(ih, r.items, iActs);
   const tActs = r.txns.some(x => x.canDelete) ? x => (x.canDelete ? [{ label: 'Delete', danger: true, fn: y => removeRow('deleteStoreTxn', { id: y.id }, 'Delete entry ' + y.id + '?', reload) }] : []) : null;
   const th = $('#sTx', page);
@@ -1493,7 +1591,7 @@ VIEWS.store = async page => {
     { k: 'rate', label: 'Rate', num: true, html: v => (Number(v) > 0 ? money(v) : '—') },
     { k: 'source', label: 'From / To', wrap: true, html: (v, x) => (x.type === 'IN' ? esc(v) : esc(x.location || '—')) + (x.refType === 'DailyWork' ? `<small class="sub">Daily work ${esc(x.refId)}: ${esc(x.remarks)}</small>` : (x.refType === 'Purchase' ? `<small class="sub">Material bill ${esc(x.refId)}</small>` : '') + (x.remarks ? `<small class="sub">${esc(x.remarks)}</small>` : '')) },
     { k: 'photo', label: 'Photo', html: v => linkChip(v, 'Challan') || '—' }
-  ], r.txns, tActs) : '<p class="muted">No entries for this filter.</p>';
+  ].concat(xCols(['stockIn', 'stockOut'], 'id')), r.txns, tActs) : '<p class="muted">No entries for this filter.</p>';
   bindActs(th, r.txns, tActs);
   const need = fn => () => (r.items.length ? fn() : toast('Add an item first using "+ Item"', false));
   const bI = $('#sItem', page); if (bI) bI.onclick = () => storeItemForm(null, reload);
@@ -1501,8 +1599,8 @@ VIEWS.store = async page => {
   const bIn = $('#sIn', page); if (bIn) bIn.onclick = need(() => storeTxnForm('IN', r.items, reload));
   const bOut = $('#sOut', page); if (bOut) bOut.onclick = need(() => storeTxnForm('OUT', r.items, reload));
   [['sfI', 'item'], ['sfF', 'from'], ['sfT', 'to']].forEach(p => { $('#' + p[0], page).onchange = e => { SF[p[1]] = e.target.value; reload(); }; });
-  $('#sCsv', page).onclick = () => exportCSV('store_ledger', ['Date', 'Item', 'Type', 'Qty', 'Unit', 'Rate', 'From (IN)', 'Location (OUT)', 'Reference', 'Remarks', 'Entered by', 'Photo'],
-    r.txns.map(x => [x.date, x.item, x.type, x.qty, x.unit, x.rate, x.source, x.location, x.refId, x.remarks, x.by, x.photo]));
+  $('#sCsv', page).onclick = () => exportCSV('store_ledger', ['Date', 'Item', 'Type', 'Qty', 'Unit', 'Rate', 'From (IN)', 'Location (OUT)', 'Reference', 'Remarks', 'Entered by', 'Photo'].concat(xHead(['stockIn', 'stockOut'])),
+    r.txns.map(x => [x.date, x.item, x.type, x.qty, x.unit, x.rate, x.source, x.location, x.refId, x.remarks, x.by, x.photo].concat(xRow(['stockIn', 'stockOut'], x.id))));
 };
 
 const WF = { location: '', from: '', to: '' };
@@ -1511,7 +1609,7 @@ async function workForm(done) {
   try { st = await api('store', {}); } catch (e) { return toast(e.message, false); }
   const items = st.items;
   formModal({
-    title: 'Daily Work', values: { WorkDate: today() }, draftKey: 'dailyWork',
+    form: 'dailyWork', title: 'Daily Work', values: { WorkDate: today() }, draftKey: 'dailyWork',
     fields: [
       { name: 'WorkDate', label: 'Date', type: 'date', required: true, maxToday: true },
       { name: 'LocationID', label: 'Location', type: 'select', options: locOpts(), required: S.locations.length > 0 },
@@ -1543,7 +1641,7 @@ VIEWS.work = async page => {
       <div class="dw-head"><span><b>${esc(fmtDate(w.date))}</b> · ${esc(w.location || '—')}</span>${w.canDelete ? `<button class="btn-link danger" type="button" data-del="${i}">Delete</button>` : ''}</div>
       <h3>${esc(w.title)}</h3>
       ${w.description ? `<p class="muted dw-desc">${esc(w.description)}</p>` : ''}
-      <div class="dw-meta"><span class="muted">by ${esc(w.by)}</span></div>
+      ${xText('dailyWork', w.id)}<div class="dw-meta"><span class="muted">by ${esc(w.by)}</span></div>
       ${w.materials.length ? `<div class="dw-chips">${w.materials.map(m => `<span class="mat-chip">${esc(m.name)}: ${esc(m.qty)} ${esc(m.unit)}</span>`).join('')}</div>` : ''}
     </div>`;
   page.innerHTML = `
@@ -1554,14 +1652,14 @@ VIEWS.work = async page => {
   $$('[data-del]', page).forEach(b => { b.onclick = () => { const w = r.rows[+b.dataset.del]; removeRow('deleteDailyWork', { id: w.id }, 'Delete ' + w.id + '? Its material will be added back to the store.', reload); }; });
   const add = $('#wfAdd', page); if (add) add.onclick = () => workForm(reload);
   [['wfL', 'location'], ['wfF', 'from'], ['wfT', 'to']].forEach(p => { $('#' + p[0], page).onchange = e => { WF[p[1]] = e.target.value; reload(); }; });
-  $('#wfCsv', page).onclick = () => exportCSV('daily_work', ['Date', 'Location', 'Work done', 'Description', 'Materials used', 'Entered by'],
-    r.rows.map(w => [w.date, w.location, w.title, w.description, w.materials.map(m => m.name + ' ' + m.qty + ' ' + m.unit).join('; '), w.by]));
+  $('#wfCsv', page).onclick = () => exportCSV('daily_work', ['Date', 'Location', 'Work done', 'Description', 'Materials used', 'Entered by'].concat(xHead('dailyWork')),
+    r.rows.map(w => [w.date, w.location, w.title, w.description, w.materials.map(m => m.name + ' ' + m.qty + ' ' + m.unit).join('; '), w.by].concat(xRow('dailyWork', w.id))));
 };
 
 const XF = { from: '', to: '' };
 function scrapForm(done) {
   formModal({
-    title: 'Scrap sale', values: { SaleDate: today() }, draftKey: 'scrap',
+    form: 'scrap', title: 'Scrap sale', values: { SaleDate: today() }, draftKey: 'scrap',
     fields: [
       { name: 'SaleDate', label: 'Date', type: 'date', required: true, maxToday: true },
       { name: 'Material', label: 'Scrap material', required: true, max: 100, hint: 'e.g. Steel cut pieces, Empty cement bags, Wood' },
@@ -1600,18 +1698,18 @@ VIEWS.scrap = async page => {
     { k: 'amount', label: 'Amount', num: true, html: v => `<b>${money(v)}</b>` },
     { k: 'buyer', label: 'Buyer / mode', html: (v, x) => esc(v) + `<small class="sub">${esc(x.mode)}</small>` },
     { k: 'slip', label: 'Slip', html: v => linkChip(v, 'Slip') || '—' }
-  ], r.rows, acts) : emptyBox('No scrap sales yet', entry ? 'Use "+ Scrap sale" to add an entry.' : '', 'recycle');
+  ].concat(xCols('scrap', 'id')), r.rows, acts) : emptyBox('No scrap sales yet', entry ? 'Use "+ Scrap sale" to add an entry.' : '', 'recycle');
   bindActs(h, r.rows, acts);
   const add = $('#xfAdd', page); if (add) add.onclick = () => scrapForm(reload);
   [['xfF', 'from'], ['xfT', 'to']].forEach(p => { $('#' + p[0], page).onchange = e => { XF[p[1]] = e.target.value; reload(); }; });
-  $('#xfCsv', page).onclick = () => exportCSV('scrap_sales', ['Date', 'Material', 'Qty', 'Unit', 'Rate', 'Amount', 'Buyer', 'Mode', 'Remarks', 'Entered by', 'Slip'],
-    r.rows.map(x => [x.date, x.material, x.qty, x.unit, x.rate, x.amount, x.buyer, x.mode, x.remarks, x.by, x.slip]));
+  $('#xfCsv', page).onclick = () => exportCSV('scrap_sales', ['Date', 'Material', 'Qty', 'Unit', 'Rate', 'Amount', 'Buyer', 'Mode', 'Remarks', 'Entered by', 'Slip'].concat(xHead('scrap')),
+    r.rows.map(x => [x.date, x.material, x.qty, x.unit, x.rate, x.amount, x.buyer, x.mode, x.remarks, x.by, x.slip].concat(xRow('scrap', x.id))));
 };
 
 /* ---------------- Parties ---------------- */
 VIEWS.parties = page => {
   const form = row => formModal({
-    title: row ? 'Edit Party' : 'Add Party', values: row, editing: !!row, draftKey: 'party',
+    form: 'party', recId: row && row.PartyID, title: row ? 'Edit Party' : 'Add Party', values: row, editing: !!row, draftKey: 'party',
     fields: [
       { name: 'PartyType', label: 'Party Type', type: 'select', options: cfgVals('PartyType'), required: true }, { name: 'Name', label: 'Name', required: true },
       { name: 'ContactPerson', label: 'Contact Person' }, { name: 'Phone', label: 'Phone', max: 20 },
@@ -1637,7 +1735,7 @@ r.rows = r.rows.filter(x => !x.note);
     filters: [{ k: 'PartyType', label: 'Type', options: cfgVals('PartyType') }],
     cols: [{ k: 'Name', label: 'Name' }, { k: 'PartyType', label: 'Type' }, { k: 'Phone', label: 'Phone' },
       { k: 'MoneyGiven', label: 'Money given', num: true, html: v => money(v) }, { k: 'BillsTotal', label: 'Bills received', num: true, html: v => money(v) },
-      { k: 'Outstanding', label: 'To pay', num: true, html: v => (Number(v) > 0 ? `<b class="txt-bad">${money(v)}</b>` : '—') }, { k: 'AdvanceBalance', label: 'Advance left', num: true, html: v => (Number(v) > 0 ? `<b>${money(v)}</b>` : '—') }],
+      { k: 'Outstanding', label: 'To pay', num: true, html: v => (Number(v) > 0 ? `<b class="txt-bad">${money(v)}</b>` : '—') }, { k: 'AdvanceBalance', label: 'Advance left', num: true, html: v => (Number(v) > 0 ? `<b>${money(v)}</b>` : '—') }].concat(xCols('party', 'PartyID')),
     actions: r => [].concat(S.me.hideAmounts ? [] : [{ label: 'Ledger', fn: ledger }], !S.me.hideAmounts && r.PartyType === 'Supplier' && (S.me.isSystem || can('wallet', 'approve')) ? [{ label: 'Rates', fn: ratesForm }] : [], can('parties', 'edit') ? [{ label: 'Edit', fn: form }] : [],
       can('parties', 'delete') ? [{ label: 'Delete', danger: true, fn: x => removeRow('deleteMaster', { entity: 'party', id: x.PartyID }, 'Delete party "' + x.Name + '"?', async () => { await refreshBoot(); lv.reload(); }) }] : [])
   });
@@ -1650,7 +1748,7 @@ async function paymentForm(preset, done) {
   const exp = id => pay.find(p => p.id === id);
   const accounts = cfgVals('Account');
   formModal({
-    title: 'New Payment Entry', values: Object.assign({ PaymentDate: today(), Type: 'Advance', Amount: preset && preset.RefID && exp(preset.RefID) ? exp(preset.RefID).balance : '' }, preset || {}), draftKey: preset ? null : 'payment',
+    form: 'payment', title: 'New Payment Entry', values: Object.assign({ PaymentDate: today(), Type: 'Advance', Amount: preset && preset.RefID && exp(preset.RefID) ? exp(preset.RefID).balance : '' }, preset || {}), draftKey: preset ? null : 'payment',
     fields: [
       { name: 'Type', label: 'Entry Type', type: 'select', options: [{ v: 'Advance', l: 'Payment to party (settles bills by itself)' }, { v: 'Payment', l: 'Payment against one expense' }, { v: 'Receipt', l: 'Receipt (funds received)' }, { v: 'Transfer', l: 'Transfer between accounts' }], required: true },
       { name: 'PaymentDate', label: 'Date', type: 'date', required: true, maxToday: true },
@@ -1682,7 +1780,7 @@ VIEWS.payments = page => {
     filters: [{ k: 'Type', label: 'Type', options: S.paymentTypes }, { k: 'Account', label: 'Account', options: cfgVals('Account') }],
     cols: [{ k: 'PaymentID', label: 'ID' }, { k: 'PaymentDate', label: 'Date', fmt: fmtDate }, { k: 'Type', label: 'Type', fmt: (v, r) => (r.Mode === S.adjMode ? 'Bill settled from advance' : (v === 'Advance' ? 'Payment to party' : (v === 'Payment' ? 'Payment against bill' : v))) }, { k: 'PartyName', label: 'Party' }, { k: 'RefID', label: 'Against' },
       { k: 'Mode', label: 'Mode' }, { k: 'Account', label: 'Account', fmt: (v, r) => r.Type === 'Transfer' ? v + ' → ' + r.ToAccount : v }, { k: 'ReferenceNo', label: 'Reference' },
-      { k: 'Amount', label: 'Amount', num: true, html: v => money(v) }, { k: 'EnteredBy', label: 'Entered By', fmt: userName }],
+      { k: 'Amount', label: 'Amount', num: true, html: v => money(v) }, { k: 'EnteredBy', label: 'Entered By', fmt: userName }].concat(xCols('payment', 'PaymentID')),
     actions: r => can('payments', 'delete') && r.Mode !== S.adjMode ? [{ label: 'Delete', danger: true, fn: x => removeRow('deletePayment', { id: x.PaymentID }, 'Delete payment ' + x.PaymentID + ' of ' + money(x.Amount) + '? Bills paid with it become unpaid again.', lv.reload) }] : []
   });
 };
@@ -1732,6 +1830,131 @@ VIEWS.reports = page => {
 };
 
 /* ---------------- Admin: users, roles, settings, audit ---------------- */
+/* ---- App setup without code: forms, rules, menu, branding ---- */
+async function saveApp(key, value, msg) { await api('saveApp', { key: key, value: value }); await refreshBoot(); toast(msg || 'Saved'); }
+async function saveBtn(btn, fn) { busy(btn, true); try { await fn(); } catch (e) { toast(e.message, false); } finally { if (btn.isConnected) busy(btn, false); } }
+let setupForm = 'bill';
+function setupForms(host, edit) {
+  const defs = formDef(setupForm), c = formCfg(setupForm), dis = edit ? '' : 'disabled', typeName = t => (FIELD_TYPES.find(x => x.v === t) || {}).l;
+  const row = d => {
+    const m = c.f[d.n] || {}, lock = d.k === 'L', req = m.r === undefined ? d.k === 'P' : !!m.r;
+    return `<tr data-n="${d.n}"><td data-label="Field name"><input class="input" maxlength="60" aria-label="Field name" value="${esc(m.l || d.l)}" data-was="${esc(d.l)}" ${dis}></td>
+      <td data-label="Show">${lock || d.k === 'R' ? '<span class="badge">Always</span>' : `<input type="checkbox" data-c="show" aria-label="Show" ${m.h ? '' : 'checked'} ${dis}>`}</td>
+      <td data-label="Required">${lock ? '<span class="badge">Always</span>' : `<input type="checkbox" data-c="req" data-was="${d.k === 'P' ? 1 : 0}" aria-label="Required" ${req ? 'checked' : ''} ${dis}>`}</td><td></td></tr>`;
+  };
+  host.innerHTML = `<div class="toolbar"><select class="input sm" id="sfPick" style="max-width:280px">${Object.keys(FORM_DEFS).map(k => `<option value="${k}" ${k === setupForm ? 'selected' : ''}>${esc(FORM_DEFS[k][0])}</option>`).join('')}</select><span class="spacer"></span>
+      ${edit ? `<button class="btn btn-ghost" type="button" id="sfAdd">${ic('plus')}Add field</button><button class="btn btn-primary" type="button" id="sfSave">Save</button>` : ''}</div>
+    <p class="muted">"Always" means the calculation needs this field. You can change only its name.</p>
+    <div class="tbl-wrap"><table class="tbl setup"><thead><tr><th>Field name</th><th>Show</th><th>Required</th><th></th></tr></thead><tbody id="sfStd">${defs.map(row).join('')}</tbody>
+      <tbody>${c.x.map((x, i) => `<tr><td data-label="Field name"><b>${esc(x.l)}</b><small class="sub">Added field · ${esc(typeName(x.t))}${x.o ? ': ' + esc(x.o.join(', ')) : ''}</small></td><td data-label="Show"><span class="badge ok">Yes</span></td><td data-label="Required">${x.r ? 'Yes' : 'No'}</td>
+        <td class="acts">${edit ? `<button class="btn-link" type="button" data-xe="${i}">Edit</button><button class="btn-link danger" type="button" data-xd="${i}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+  $('#sfPick', host).onchange = e => { setupForm = e.target.value; setupForms(host, edit); };
+  if (!edit) return;
+  const gather = () => {                       // only what differs from the original is stored
+    const f = {};
+    $$('#sfStd tr', host).forEach(tr => {
+      const t = $('.input', tr), sh = $('[data-c=show]', tr), rq = $('[data-c=req]', tr), m = {}, v = t.value.trim();
+      if (v && v !== t.dataset.was) m.l = v;
+      if (sh && !sh.checked) m.h = 1;
+      if (rq && !m.h && rq.checked !== (rq.dataset.was === '1')) m.r = rq.checked ? 1 : 0;
+      if (Object.keys(m).length) f[tr.dataset.n] = m;
+    });
+    return f;
+  };
+  const save = async (x, msg) => { await saveApp('form:' + setupForm, { f: gather(), x: x }, msg); if (host.isConnected) setupForms(host, edit); };
+  $('#sfSave', host).onclick = e => saveBtn(e.currentTarget, () => save(c.x, 'Form saved'));
+  $('#sfStd', host).onchange = e => {            // a hidden field cannot be required
+    const tr = e.target.closest('tr'), sh = $('[data-c=show]', tr), rq = $('[data-c=req]', tr);
+    if (!sh || !rq) return;
+    if (e.target === sh && !sh.checked) rq.checked = false;
+    if (e.target === rq && rq.checked) sh.checked = true;
+  };
+  const field = i => {
+    const x = i < 0 ? null : c.x[i];
+    formModal({
+      title: x ? 'Edit field' : 'Add field — ' + FORM_DEFS[setupForm][0], cls: 'narrow', editing: !!x, values: x ? { l: x.l, t: x.t, o: (x.o || []).join('\n'), r: !!x.r } : { t: 'text' },
+      fields: [{ name: 'l', label: 'Field name', required: true, wide: true, max: 60, hint: 'e.g. Vehicle no., Driver name' },
+        x ? { name: 'ti', type: 'info', compute: () => 'Type: ' + typeName(x.t) } : { name: 't', label: 'Type', type: 'select', required: true, wide: true, options: FIELD_TYPES },
+        { name: 'o', label: 'Choices (one per line)', type: 'textarea', required: true, showIf: v => (x ? x.t : v.t) === 'select' },
+        { name: 'r', label: 'Required', type: 'checkbox' }],
+      onSubmit: async v => {
+        const n = { id: x ? x.id : 'f' + uid(), l: v.l, t: x ? x.t : v.t, r: v.r ? 1 : 0 };
+        if (n.t === 'select') n.o = v.o.split(/\n/).map(s => s.trim()).filter(Boolean);
+        const all = c.x.slice(); if (x) all[i] = n; else all.push(n);
+        await save(all, x ? 'Field saved' : 'Field added to the form');
+      }
+    });
+  };
+  $('#sfAdd', host).onclick = () => field(-1);
+  $$('[data-xe]', host).forEach(b => { b.onclick = () => field(+b.dataset.xe); });
+  $$('[data-xd]', host).forEach(b => { b.onclick = async () => {
+    const x = c.x[+b.dataset.xd];
+    if (!(await confirmBox('Remove field', 'Remove "' + x.l + '" from the form? Values saved so far stay in the ExtraData sheet.', { yes: 'Remove', danger: true }))) return;
+    try { await save(c.x.filter(y => y !== x), 'Field removed'); } catch (e) { toast(e.message, false); }
+  }; });
+}
+function setupRules(host, edit) {
+  const r = S.app.rules || {}, val = (k, d) => (r[k] === undefined ? d : r[k]), dis = edit ? '' : 'disabled';
+  const num = (id, label, v, hint) => `<label class="field"><span class="lbl">${label}</span><input class="input" type="number" min="0" step="any" inputmode="decimal" id="${id}" value="${esc(v)}" ${dis}><small class="muted">${hint}</small></label>`;
+  host.innerHTML = `<div class="card"><div class="form-grid">
+      <label class="field"><span class="lbl">Expense approval</span><select class="input" id="ruA" ${dis}><option value="0">Off: entry counts at once</option><option value="1" ${S.approval ? 'selected' : ''}>On: owner approves first</option></select><small class="muted">Applies to new entries. Old entries stay as they are.</small></label>
+      ${num('ruD', 'PM can edit own entry for (days)', val('pmEditDays', 0), '0 = same day only. 2 = up to 2 days later.')}
+      ${num('ruF', 'Machine mismatch alert (hours)', val('flagHours', 1), 'Flag when PM hours and meter differ by more than this')}
+      ${num('ruM', 'Machine running too long (hours)', val('maxRunHours', 14), 'Flag when it was probably not stopped on time')}
+    </div>${edit ? '<div class="setup-foot"><button class="btn btn-primary" type="button" id="ruSave">Save</button></div>' : ''}</div>
+    <p class="muted">Photo required or not is set in Forms, for each form.</p>`;
+  if (edit) $('#ruSave', host).onclick = e => saveBtn(e.currentTarget, async () => {
+    await saveApp('rules', { approval: +$('#ruA', host).value, pmEditDays: $('#ruD', host).value, flagHours: $('#ruF', host).value, maxRunHours: $('#ruM', host).value }, 'Rules saved');
+  });
+}
+function setupMenu(host, edit) {
+  let list = navAll().map(n => ({ id: n.id, was: n.label, l: navLabel(n), h: !!menuCfg(n.id).h }));
+  const dis = edit ? '' : 'disabled';
+  const draw = () => {
+    host.innerHTML = `<div class="toolbar"><span class="muted">Hidden pages disappear for everyone. Their data stays.</span><span class="spacer"></span>${edit ? '<button class="btn btn-primary" type="button" id="mnSave">Save</button>' : ''}</div>
+      <div class="tbl-wrap"><table class="tbl setup"><thead><tr><th>Page name</th><th>Show</th><th>Order</th></tr></thead><tbody>${list.map((m, i) => `<tr data-i="${i}"><td data-label="Page name"><input class="input" maxlength="30" aria-label="Page name" value="${esc(m.l)}" ${dis}></td>
+        <td data-label="Show">${m.id === 'admin' ? '<span class="badge">Always</span>' : `<input type="checkbox" aria-label="Show" ${m.h ? '' : 'checked'} ${dis}>`}</td>
+        <td data-label="Order">${edit ? `<button class="btn btn-ghost sm" type="button" data-mv="-1" aria-label="Move up" ${i ? '' : 'disabled'}>↑</button> <button class="btn btn-ghost sm" type="button" data-mv="1" aria-label="Move down" ${i < list.length - 1 ? '' : 'disabled'}>↓</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+    if (!edit) return;
+    const read = () => $$('tbody tr', host).forEach((tr, i) => { const cb = $('[type=checkbox]', tr); list[i].l = $('.input', tr).value.trim() || list[i].was; list[i].h = !!cb && !cb.checked; });
+    $$('[data-mv]', host).forEach(b => { b.onclick = () => { read(); const i = +b.closest('tr').dataset.i, j = i + Number(b.dataset.mv), t = list[i]; list[i] = list[j]; list[j] = t; draw(); }; });
+    $('#mnSave', host).onclick = e => saveBtn(e.currentTarget, async () => {
+      read(); const v = {};
+      list.forEach((m, i) => { v[m.id] = Object.assign({ s: i }, m.l !== m.was ? { l: m.l } : {}, m.h ? { h: 1 } : {}); });
+      await saveApp('menu', v, 'Menu saved');
+    });
+  };
+  draw();
+}
+async function smallLogo(file) {                  // shrunk until it fits in one cell of the settings sheet
+  const url = URL.createObjectURL(file), img = new Image();
+  try { await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('This image could not be read. Use a PNG or JPG file.')); img.src = url; }); }
+  finally { URL.revokeObjectURL(url); }
+  for (const px of [112, 88, 72, 56, 44, 32]) for (const type of ['image/webp', 'image/png', 'image/jpeg']) {
+    const k = px / Math.max(img.width, img.height), cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(img.width * k)); cv.height = Math.max(1, Math.round(img.height * k));
+    const c = cv.getContext('2d'); if (type === 'image/jpeg') { c.fillStyle = '#ffffff'; c.fillRect(0, 0, cv.width, cv.height); }
+    c.drawImage(img, 0, 0, cv.width, cv.height);
+    const d = cv.toDataURL(type, 0.85);
+    if (encodeURIComponent(d).length < 5200) return d;
+  }
+  throw new Error('This logo has too much detail. Try a simpler image.');
+}
+function setupBrand(host, edit) {
+  const b = S.app.brand || {}, dis = edit ? '' : 'disabled'; let logo = b.logo || '';
+  host.innerHTML = `<div class="card"><div class="form-grid">
+      <label class="field"><span class="lbl">App name</span><input class="input" id="brN" maxlength="40" value="${esc(appName())}" ${dis}></label>
+      <label class="field"><span class="lbl">Colour</span><input class="input" type="color" id="brC" value="${esc(b.color || '#5b4cf0')}" ${dis}></label>
+      <div class="field wide"><span class="lbl">Logo</span><div class="brand-logo"><span id="brP"></span>${edit ? '<input class="input" type="file" id="brL" aria-label="Logo" accept="image/png,image/jpeg,image/webp"><button class="btn btn-ghost sm" type="button" id="brX">Remove logo</button>' : ''}</div><small class="muted">A square PNG looks best.</small></div>
+    </div>${edit ? '<div class="setup-foot"><button class="btn btn-ghost" type="button" id="brR">Back to original</button><button class="btn btn-primary" type="button" id="brS">Save</button></div>' : ''}</div>`;
+  const pv = () => { $('#brP', host).innerHTML = logo ? `<img src="${esc(logo)}" alt="Logo">` : '<span class="muted">No logo</span>'; };
+  pv(); if (!edit) return;
+  $('#brL', host).onchange = async e => { const f = e.target.files[0]; if (!f) return; try { logo = await smallLogo(f); pv(); } catch (x) { toast(x.message, false); } e.target.value = ''; };
+  $('#brX', host).onclick = () => { logo = ''; pv(); };
+  const put = v => saveApp('brand', v, 'Branding saved');
+  $('#brS', host).onclick = e => saveBtn(e.currentTarget, () => { const n = $('#brN', host).value.trim(), c = $('#brC', host).value; return put({ name: n === CONFIG.APP_NAME ? '' : n, color: c === '#5b4cf0' ? '' : c, logo: logo }); });
+  $('#brR', host).onclick = e => saveBtn(e.currentTarget, async () => { await put({}); if (host.isConnected) setupBrand(host, edit); });
+}
 const CFG_TYPES = {
   BudgetCategory: { label: 'Budget / Expense Categories' },
   SubCategory: { label: 'Expense Sub-categories', parent: 'BudgetCategory' },
@@ -1849,6 +2072,7 @@ VIEWS.admin = page => {
       };
       draw();
     } });
+    items.push({ label: 'Forms', render: host => setupForms(host, edit) }, { label: 'Rules', render: host => setupRules(host, edit) }, { label: 'Menu', render: host => setupMenu(host, edit) }, { label: 'Branding', render: host => setupBrand(host, edit) });
   }
   if (can('audit', 'view')) {
     items.push({ label: 'Audit Log', render: host => {
@@ -1890,7 +2114,8 @@ document.addEventListener('pointerdown', e => {
 }, { passive: true });
 
 document.addEventListener('DOMContentLoaded', () => {
-  document.title = CONFIG.APP_NAME;
+  let brand0 = {}; try { brand0 = JSON.parse(localStorage.getItem('brand') || '{}') || {}; } catch (e) {}
+  applyBrand(brand0);
   $('#pinBtn').innerHTML = ic('key-round') + 'Change PIN';
   $('#logoutBtn').innerHTML = ic('log-out') + 'Sign out';
   $('#menuBtn').innerHTML = ic('menu');
